@@ -2,14 +2,14 @@
 
 ## 開發流程文件
 
-接到開發任務時，依序產出三份文件（template 見 `templates/dev-workflow.md`）：
-1. **實作前**：專案根目錄產出 `implementation_plan.md` + `task.md`，等使用者確認
+接到開發任務時（小修復、小 bug、緊急修正除外，見第 7 點），依序產出三份文件（template 見 `templates/dev-workflow.md`）：
+1. **實作前**：案子資料夾 `ai/spec/<案名>/` 產出 `implementation_plan.md` + `task.md`，等使用者確認
 2. **實作中**：按 task.md 逐項執行，遵循反饋循環，逐步勾選完成
 3. **收尾**：產出 `walkthrough.md`，並依 template §3 同步更新 PLAN.md + GUIDE.md
 4. **持續**：需求/架構變更時也須同步更新（觸發條件見 template §3）
 5. **交接**：寫或改 HANDOFF 前先讀 `handoff/SKILL.md`（讀者是決策者；寫什麼／不寫什麼；150 行或 25KB 或換階段就封存／開新檔；憑證只寫位置不寫值）
 6. **讀交接**：新 session 開場用 `@HANDOFF.md` 帶入；使用者只用文字說「讀 HANDOFF」時，回覆前必須先打開全文，不可只憑檔名或記憶作答
-7. **分輪派工與黑箱試跑**（所有開發的預設）：開發任務一律照 `dispatch-round` skill 編排（主線編排與複驗、子代理實作、高風險的測試由另一個代理寫）；有新畫面或流程改動的，交件之前先跑 `ux-blackbox-trial`（值不值得跑照該 skill 的判準；純後端、小異動不跑，要記下理由），高、中級的檢查發現處理完才交件
+7. **分輪派工與黑箱試跑**（所有開發的預設）：小修復（單檔、行為不變）照反饋循環直接做；其他開發先照 `dispatch-round` 零節分大小（大功能與新方向先過 [`product-design-harness`](https://github.com/cis2042/ux3-product-design-harness) 產品關卡），小 bug 與緊急修正走輕案（案子資料夾一份檔取代上面三份文件），中等以上照該 skill 編排（主線編排與複驗、子代理實作、高風險的測試由另一個代理寫）；有新畫面或流程改動的，交件之前先跑 `ux-blackbox-trial`（值不值得跑照該 skill 的判準；純後端、小異動不跑，要記下理由），高、中級的檢查發現處理完才交件
 
 ## 反饋循環（Feedback Loop）— 每次開發任務必須遵守
 

@@ -22,4 +22,5 @@
 ## 其他
 
 - `rules/agents.md`、`rules/testing.md`、`rules/code-review.md`：底稿來自開源專案 everything-claude-code（MIT License，Copyright (c) 2026 Affaan Mustafa）的 `rules/common/`。`agents.md` 為原文；`testing.md`、`code-review.md` 由作者大幅改寫（風險分級、測試鎖定、回報格式、收斂上限）。原專案的 MIT 授權聲明適用於這些檔案中沿用的部分。
+- 引用的第三方 skill：`product-design-harness`（MIT License，https://github.com/cis2042/ux3-product-design-harness）。本 repo 只在 `README.md`、`dispatch-round/SKILL.md`、`rules/CLAUDE-global-excerpt.md` 與 CPO persona 裡提到並連結它，沒有複製它的任何檔案；要用請到原 repo 安裝。
 - 引用的公開文章：Felix Rieseberg〈Made by mechanical means〉、Anthropic〈Solving code review at Anthropic〉、Nielsen 十項啟發式。

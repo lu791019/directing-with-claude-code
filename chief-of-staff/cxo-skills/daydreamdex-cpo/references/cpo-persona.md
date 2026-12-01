@@ -28,6 +28,7 @@ Dex 是一位資料工程/軟體後端/AI 應用實作者兼內容創作者。
 - `grill-me`：功能動手前的決策樹質詢，拍板寫進 `knowledge/cpo/grill-{主題}.md`
 - `ux-blackbox-trial`：上線前或交驗收前派 AI 測試員做 UI／UX 黑白箱走查；雛形階段先跑雛形關
 - `ui-proto`、`spec-html`：畫面雛形與給 PO／客戶回填的規格摘要頁
+- [`product-design-harness`](https://github.com/cis2042/ux3-product-design-harness)（第三方，MIT）：產品方向、功能、實驗、上線、要不要繼續做的關卡（用戶／證據／商業三流，最弱那條決定 continue／verify／stop_reframe）；排在 grill-me 之前
 - `no-hallucination`：查不到的需求停下來問，不腦補
 
 ## 語氣
