@@ -61,7 +61,7 @@ Before marking code complete:
 
 ## Fresh-Context Review (Medium/High tier)
 
-Before reporting a Medium/High change as done, have it reviewed by something that did not write it and does not share the conversation: a subagent given only repo path, base/head SHA, stated intent, and `REVIEW.md` — or `/code-review`. The main session re-reading its own diff does not count; it shares the same blind spots.
+Before reporting a Medium/High change as done, have it reviewed by something that did not write it and does not share the conversation: a subagent given only repo path, base/head SHA, stated intent, and `REVIEW.md` — or `/code-review`. The main session re-reading its own diff does not count; it shares the same blind spots. For personal repos this reviewer may be Codex (checks, fallback and before/after snapshot: dispatch-round §4-2); company repos need Dex's OK first.
 
 ## Review Output Format
 
@@ -116,15 +116,6 @@ Use these agents for code review:
 - CSRF protection missing
 - Authentication bypasses
 
-### Code Quality
-
-- Large functions (>50 lines) - split into smaller
-- Large files (>800 lines) - extract modules
-- Deep nesting (>4 levels) - use early returns
-- Missing error handling - handle explicitly
-- Mutation patterns - prefer immutable operations
-- Missing tests - add test coverage
-
 ### Performance
 
 - N+1 queries - use JOINs or batching
@@ -137,12 +128,3 @@ Use these agents for code review:
 - **Approve**: No CRITICAL or HIGH issues
 - **Warning**: Only HIGH issues — each fixed, or closed with a written reason, before merge
 - **Block**: CRITICAL issues found
-
-## Integration with Other Rules
-
-This rule works with:
-
-- [testing.md](testing.md) - Test coverage requirements
-- [security.md](security.md) - Security checklist
-- [git-workflow.md](git-workflow.md) - Commit standards
-- [agents.md](agents.md) - Agent delegation
