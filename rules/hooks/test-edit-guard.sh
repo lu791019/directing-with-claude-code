@@ -10,19 +10,39 @@ agent_type=$(printf '%s' "$input" | jq -r '.agent_type // empty')
 [ -n "$agent_type" ] || exit 0
 path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // empty')
 base=$(basename "$path")
-case "$path" in
-  */tests/*|*/test/*|*/__tests__/*|*/e2e/*|*/spec/*) is_test=true ;;
-  *) case "$base" in
-       test_*.py|*_test.py|*_test.go|conftest.py|*.test.*|*.spec.*) is_test=true ;;
-       *) is_test=false ;;
-     esac ;;
-esac
-[ "$is_test" = true ] || exit 0
+[ -n "$path" ] || exit 0
+cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
+# 判定只在 ~/bin/test-lock classify（exit 0＝測試檔、10＝不是；其他值＝不能用）；它不能用時退回下面的 bash 判定並出聲
+is_test=""
+if [ -x "$HOME/bin/test-lock" ]; then
+  "$HOME/bin/test-lock" classify "$path" 2>/dev/null
+  case $? in 0) is_test=true ;; 10) is_test=false ;; esac
+fi
+classifier=test-lock
+if [ -z "$is_test" ]; then
+  classifier=fallback
+  echo "test-edit-guard：~/bin/test-lock classify 不能用，改用 hook 內建的判定（可能和 test-lock 不一致）" >&2
+  ai_dir=$(jq -r '.paths.caseRoot // empty' "$cwd/.claude/project.json" 2>/dev/null)
+  in_case=false
+  case "$path" in */ai/spec/*|*/ai_docs/spec/*) in_case=true ;; esac
+  [ -n "$ai_dir" ] && case "$path" in */"$ai_dir"/spec/*) in_case=true ;; esac
+  case "$base" in
+    test_*.py|*_test.py|*_test.go|*_test_skeleton.py|*.feature|conftest.py|*.test.*|*.spec.*|*_spec.*) is_test=true ;;
+    *) is_test=false ;;
+  esac
+  if [ "$is_test" = false ] && [ "$in_case" = false ]; then
+    case "$path" in
+      */tests/*|*/test/*|*/__tests__/*|*/e2e/*) is_test=true ;;
+      */spec/*) case "$base" in *.md|*.txt|*.html) ;; *) is_test=true ;; esac ;;
+    esac
+  fi
+fi
 agent_id=$(printf '%s' "$input" | jq -r '.agent_id // empty')
 transcript=$(printf '%s' "$input" | jq -r '.transcript_path // empty')
 sub="${transcript%.jsonl}/subagents/agent-${agent_id}.jsonl"
 # 只認派工單「第一行」是 TESTS=locked；內文提到這個字（例如「本輪不標 TESTS=locked」）不算
 lock_check=ok
+if [ "$is_test" = false ] && [ "$classifier" = test-lock ]; then exit 0; fi
 if [ ! -f "$sub" ]; then
   lock_check=missing  # 找不到子代理紀錄：放行但記下來，別讓靜默降級看起來像「沒鎖」
   echo "test-edit-guard：找不到子代理紀錄 $sub，無法判斷是否 TESTS=locked（放行並記錄）" >&2
@@ -34,10 +54,10 @@ else
 fi
 mkdir -p "$(dirname "$LOG")"
 jq -nc --arg t "$(date -u +%FT%TZ)" --arg type "$agent_type" --arg a "$agent_id" --arg p "$path" \
-  --arg tool "$(printf '%s' "$input" | jq -r '.tool_name')" --arg cwd "$(printf '%s' "$input" | jq -r '.cwd // empty')" \
-  --argjson locked "$locked" --arg check "$lock_check" \
-  '{time:$t,agent_type:$type,agent_id:$a,tool:$tool,path:$p,cwd:$cwd,locked:$locked,blocked:$locked,lock_check:$check}' >> "$LOG"
-if [ "$locked" = true ]; then
+  --arg tool "$(printf '%s' "$input" | jq -r '.tool_name')" --arg cwd "$cwd" \
+  --argjson locked "$locked" --argjson blocked "$([ "$is_test" = true ] && echo "$locked" || echo false)" --arg check "$lock_check" --arg cl "$classifier" \
+  '{time:$t,agent_type:$type,agent_id:$a,tool:$tool,path:$p,cwd:$cwd,locked:$locked,blocked:$blocked,lock_check:$check,classifier:$cl}' >> "$LOG"
+if [ "$is_test" = true ] && [ "$locked" = true ]; then
   echo "這一輪標了 TESTS=locked，不可修改測試檔 ${path}。測試若真的有錯，停下來在回報寫明哪一條、為什麼錯，由主線決定。" >&2
   exit 2
 fi
