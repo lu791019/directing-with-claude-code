@@ -22,6 +22,9 @@
 <.github/workflows/**>
 ```
 
+## 新測試必查
+- 新測試含寫死等待（`sleep`、`waitForTimeout`、`Thread.Sleep`）＝重要，改成等條件成立。查法：`git diff $(git merge-base <base> HEAD) -- <測試目錄> | grep -nE '^\+.*(sleep\(|waitForTimeout|Thread\.Sleep)'`
+
 ## 跳過不審
 - <vendor/**、產生檔、lockfile、快照>
 

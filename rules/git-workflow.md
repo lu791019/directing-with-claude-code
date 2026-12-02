@@ -10,7 +10,7 @@
 Types: feat, fix, refactor, docs, test, chore, perf, ci. Scope is optional: `fix(api): …`. Footer links the issue when there is one: `Closes #123`.
 
 ## Branch Naming
-`<type>/<short-description>` (`feat/order-export`, `fix/null-refund`); put the ticket id first when one exists (`fix/BUG-456-null-refund`).
+`<type>/<short-description>` (`feat/invoice-export`, `fix/null-refund`); put the ticket id first when one exists (`fix/BUG-456-null-refund`).
 
 ## Pull Request Workflow
 

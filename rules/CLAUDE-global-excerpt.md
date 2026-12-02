@@ -1,4 +1,4 @@
-<!-- 節錄：作者全域 ~/.claude/CLAUDE.md 的「開發流程文件」「superpowers 與主線的協調」「反饋循環」三節。個人偏好、累積學習、私人工具路徑已移除。 -->
+<!-- 節錄：作者全域 ~/.claude/CLAUDE.md 的「開發流程文件」「superpowers 與主線的協調」「gsd、paul、opsx 與主線的協調」「反饋循環」四節。個人偏好、累積學習、私人工具路徑已移除。 -->
 
 ## 開發流程文件
 
@@ -29,6 +29,27 @@
 | finishing-a-development-branch | 不另外叫，`dispatch-round` 五「分支收尾」為準 |
 
 「不另外叫」的 skill，使用者點名時照用。
+
+## gsd、paul、opsx 與主線的協調（Dex 2026-12-02 定）
+
+gsd、paul、opsx 是三套公開的第三方指令集（需自行安裝）。三套指令都能直接叫（`/gsd:*`、`/paul:*`、`/opsx:*`）。使用者打了哪個就跑哪個；主線自己不主動選它們來取代 `dispatch-round` 的階段。每個指令的完整分類表沒有收錄。
+
+| 主線階段 | 可以搭配的指令 |
+|---|---|
+| 發想 | `opsx:explore`、`paul:discuss` |
+| 質詢 | `paul:assumptions`、`gsd:discuss-phase`、`gsd:list-phase-assumptions` |
+| 計畫 | 盤點程式碼庫 `gsd:map-codebase`、研究 `paul:research`／`paul:discover`（這三個主線可主動用）；計畫文件 `opsx:ff`（或 `opsx:new`／`continue`）、`gsd:plan-phase`、`paul:plan`、`paul:audit` |
+| 主線複驗 | `opsx:verify`（對單一 change 看情境有沒有測試） |
+| 收尾 | 使用者親驗 `paul:verify`（或 `gsd:verify-work`）、對帳 `paul:unify`、大功能跨輪 `gsd:audit-milestone`、補修計畫 `paul:plan-fix` |
+| 跨階段 | 除錯 `gsd:debug`（停在找出根因）、交接 `paul:handoff`、暫停續接 `gsd:pause-work`／`resume-work`、`paul:pause`／`resume` |
+
+跑這些指令時照主線收口：
+- **產物**：它們各自寫 `.planning/`、`.paul/`、`openspec/changes/`；定案的計畫、驗收條件、驗證結果要同步進案子資料夾 `ai/spec/<案名>/`，主線以案子資料夾為準。
+- **延後項目**：它們的 todo、ISSUES 一律轉記到 `ai/backlog.md`，不留第二份清單。
+- **commit**：gsd 的子代理和 `paul:pause`／`unify` 會自己 commit。主線編排的案子裡，改成主線複驗後才 commit；`paul:unify` 問要不要合併進 main 時一律不合併。
+- **執行類**（`gsd:execute-phase`、`gsd:quick`、`paul:apply`、`opsx:apply`）：同一方寫測試又寫實作、沒有測試鎖。使用者點名時照跑，跑之前講一句它和主線差在哪；中等以上的案子建議改走 `dispatch-round` 的紅燈→實作。
+- **路線圖、milestone、phase 這一層**（gsd、paul 各一組）：主線沒有這一層。要用就整個 repo 只選一套，預設 paul。
+- opsx 要先在該 repo 跑過 `openspec init`。
 
 ## 反饋循環（Feedback Loop）— 每次開發任務必須遵守
 

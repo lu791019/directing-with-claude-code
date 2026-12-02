@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""找出哪個測試檔跑完之後留下汙染（多出來的檔案、被改掉的狀態）。
+
+  find-polluter --check '<指令>' --run '<含 {} 的測試指令>' [--mode each|bisect]
+                [--reset '<指令>'] [--timeout 秒] [--files-from 檔] [-- 測試檔...]
+
+--check   汙染檢查，exit 0＝乾淨，非 0＝已汙染
+--run     測試指令模板，{} 換成一個或多個測試檔（各自 shell 跳脫）
+--reset   清汙染的指令；bisect 必給，each 給了就在每個檔之前跑，並列出所有汙染者
+exit：0＝乾淨；3＝找到汙染者；2＝錯誤（開跑前已汙染、逾時、reset 無效、檔案不存在、沒有測試檔、找不到單一汙染者）；64＝用法錯
+結論行寫 stdout，進度（RUN i/n）寫 stderr。
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shlex
+import signal
+import subprocess
+import sys
+
+TAG = "FIND-POLLUTER:"
+DEFAULT_TIMEOUT = 600.0
+
+
+class Usage(Exception):
+    pass
+
+
+class Fatal(Exception):
+    """exit 2，訊息寫 stdout。"""
+
+
+class Timeout(Exception):
+    def __init__(self, label: str):
+        super().__init__(label)
+        self.label = label
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Usage(message)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = Parser(prog="find-polluter", add_help=True)
+    p.add_argument("--check", required=True)
+    p.add_argument("--run", required=True)
+    p.add_argument("--mode", default="each")
+    p.add_argument("--reset")
+    p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
+    p.add_argument("--files-from")
+    p.add_argument("files", nargs="*")
+    return p
+
+
+def out(msg: str) -> None:
+    print(f"{TAG} {msg}", flush=True)
+
+
+def progress(i: int, n: int, label: str) -> None:
+    print(f"{TAG} RUN {i}/{n} {label}", file=sys.stderr, flush=True)
+
+
+def sh(cmd: str, timeout: float, label: str, to_stderr: bool = False) -> int:
+    """跑 shell 指令；逾時就殺整個程序群組並丟 Timeout。"""
+    proc = subprocess.Popen(
+        cmd, shell=True, start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=2 if to_stderr else subprocess.DEVNULL,
+        stderr=2 if to_stderr else subprocess.DEVNULL,
+    )
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        raise Timeout(label)
+
+
+CANNOT_START = (126, 127)
+
+
+def is_dirty(args, label: str) -> bool:
+    code = sh(args.check, args.timeout, label)
+    if code in CANNOT_START:
+        raise Fatal(f"CHECK-ERROR 汙染檢查指令跑不起來（exit {code}）")
+    return code != 0
+
+
+def load_files(args) -> list[str]:
+    files = list(args.files)
+    if args.files_from:
+        if files:
+            raise Usage("--files-from 與 -- 後的測試檔擇一")
+        try:
+            with open(args.files_from, encoding="utf-8") as fh:
+                files = [ln.rstrip("\n") for ln in fh if ln.strip()]
+        except OSError as e:
+            raise Fatal(f"讀不到 --files-from：{e}")
+    if not files:
+        raise Fatal("ERROR 沒有測試檔")
+    missing = [f for f in files if not os.path.exists(f)]
+    if missing:
+        raise Fatal(f"ERROR 測試檔不存在：{' '.join(missing)}")
+    return files
+
+
+def safe_arg(path: str) -> str:
+    """相對路徑以 - 開頭時補 ./，避免被指令當成選項。"""
+    return "./" + path if path.startswith("-") else path
+
+
+def run_files(args, files: list[str]) -> int:
+    cmd = args.run.replace("{}", " ".join(shlex.quote(safe_arg(f)) for f in files))
+    label = " ".join(files)
+    code = sh(cmd, args.timeout, label, to_stderr=True)
+    if code in CANNOT_START:
+        raise Fatal(f"RUN-ERROR {label} 測試指令跑不起來（exit {code}）")
+    return code
+
+
+def reset_clean(args, label: str) -> None:
+    """跑 --reset 後確認 check 乾淨，否則 reset 無效。"""
+    code = sh(args.reset, args.timeout, f"reset@{label}", to_stderr=True)
+    if code in CANNOT_START:
+        raise Fatal(f"RESET-ERROR reset 指令跑不起來（exit {code}）")
+    if is_dirty(args, label):
+        raise Fatal(f"ERROR reset 無效：reset 後 check 仍是汙染（{label}）")
+
+
+def mode_each(args, files: list[str]) -> int:
+    polluters: list[str] = []
+    n = len(files)
+    for i, f in enumerate(files, 1):
+        if args.reset:
+            reset_clean(args, f)
+        progress(i, n, f)
+        code = run_files(args, [f])
+        if is_dirty(args, f):
+            note = f"（該檔測試本身 exit {code}）" if code != 0 else ""
+            out(f"POLLUTER {f}{note}")
+            polluters.append(f)
+            if not args.reset:
+                break
+    if polluters:
+        return 3
+    out(f"CLEAN 跑了 {n} 個檔")
+    return 0
+
+
+def trial(args, files: list[str], total: int) -> tuple[bool, int]:
+    reset_clean(args, " ".join(files))
+    progress(len(files), total, " ".join(files))
+    code = run_files(args, files)
+    return is_dirty(args, " ".join(files)), code
+
+
+def mode_bisect(args, files: list[str]) -> int:
+    total = len(files)
+    dirty, code = trial(args, files, total)
+    if not dirty:
+        out(f"CLEAN 跑了 {total} 個檔")
+        return 0
+    cand = files
+    while len(cand) > 1:
+        mid = len(cand) // 2
+        first, second = cand[:mid], cand[mid:]
+        dirty, code = trial(args, first, total)
+        if dirty:
+            cand = first
+            continue
+        dirty, code = trial(args, second, total)
+        if dirty:
+            cand = second
+            continue
+        raise Fatal(f"ERROR 找不到單一汙染者：{' '.join(cand)} 整批會汙染，但任一半單獨跑都不會（可能要多個檔合起來才汙染）")
+    note = f"（該檔測試本身 exit {code}）" if code != 0 else ""
+    out(f"POLLUTER {cand[0]}{note}")
+    return 3
+
+
+def main(argv: list[str]) -> int:
+    args = build_parser().parse_args(argv)
+    if args.mode not in ("each", "bisect"):
+        raise Usage(f"--mode 只能是 each 或 bisect：{args.mode}")
+    if "{}" not in args.run:
+        raise Usage("--run 必須含 {}")
+    if args.mode == "bisect" and not args.reset:
+        raise Usage("bisect 模式必須給 --reset")
+    files = load_files(args)
+    if is_dirty(args, "(開跑前)"):
+        out("DIRTY 開跑前就已經汙染，先清乾淨")
+        return 2
+    return (mode_bisect if args.mode == "bisect" else mode_each)(args, files)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Usage as e:
+        print(f"{TAG} 用法錯誤：{e}", file=sys.stderr)
+        sys.exit(64)
+    except Timeout as e:
+        out(f"TIMEOUT {e.label}")
+        sys.exit(2)
+    except Fatal as e:
+        out(str(e))
+        sys.exit(2)

@@ -4,6 +4,7 @@
   test-lock lock      派實作代理前：測試檔去掉寫入權限，記下清單與雜湊；測試設定檔只記雜湊不鎖權限
   test-lock unlock [seal]   複驗時：還原權限；有測試檔被動過 → 列出並 exit 3；seal 不符 → exit 3；
                       只有測試設定檔（pytest.ini、package.json 等）被動過 → 解鎖、列出 CONFIG 行並 exit 4
+                      （package.json 只比對 scripts、jest、vitest、mocha、ava、nyc、c8、type；symlink 連目標內容一起比對）
   test-lock unlock --force  沒有狀態檔或狀態檔壞掉時，把測試檔加回寫入權限
   test-lock status    0＝沒鎖，3＝鎖著
   test-lock classify <絕對路徑>   0＝測試檔，10＝不是（hook 用；其他值都是工具本身出錯）
@@ -30,6 +31,7 @@ CONFIG_PREFIXES = ("jest.config.", "vitest.config.", "vite.config.", "vitest.wor
 CONFIG_SUFFIXES = (".runsettings",)
 NOT_TEST = 10
 CONFIG_CHANGED = 4
+PACKAGE_KEYS = ("scripts", "jest", "vitest", "mocha", "ava", "nyc", "c8", "type")
 FORMAT = 2
 
 
@@ -144,9 +146,18 @@ def seal_of(record: dict) -> str:
     return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def target_state(path: Path) -> str:
+    if path.is_file():
+        return "file"
+    return "dir" if path.is_dir() else "missing"
+
+
 def entry_of(path: Path) -> dict:
     if path.is_symlink():
-        return {"link": os.readlink(path)}
+        entry = {"link": os.readlink(path), "target": target_state(path)}
+        if path.is_file():
+            entry["sha256"] = digest(path)
+        return entry
     return {"mode": stat.S_IMODE(path.stat().st_mode), "sha256": digest(path)}
 
 
@@ -203,10 +214,33 @@ def valid_files(files: object) -> bool:
     )
 
 
+def package_scope_digest(path: Path) -> str | None:
+    """package.json 只取會影響測試怎麼跑的頂層鍵；解析不了回 None。"""
+    try:
+        data = json.loads(path.read_text())
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    picked = {k: data[k] for k in PACKAGE_KEYS if k in data}
+    return hashlib.sha256(json.dumps(picked, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def content_entry(path: Path) -> dict:
+    if path.name.lower() == "package.json":
+        scoped = package_scope_digest(path)
+        if scoped is not None:
+            return {"sha256": scoped, "scope": "keys"}
+    return {"sha256": digest(path)}
+
+
 def config_entry(path: Path) -> dict:
     if path.is_symlink():
-        return {"link": os.readlink(path)}
-    return {"sha256": digest(path)}
+        entry = {"link": os.readlink(path), "target": target_state(path)}
+        if path.is_file():
+            entry.update(content_entry(path))
+        return entry
+    return content_entry(path)
 
 
 def valid_config_entry(value: object) -> bool:
@@ -238,6 +272,21 @@ def load_record(state: Path) -> tuple[dict, dict, tuple[tuple[str, ...], ...] | 
     return (document, document, None, None) if valid_files(document) else None
 
 
+def config_differs(path: Path, old: dict) -> bool:
+    now = config_entry(path)
+    if old.get("scope") == "keys" and now.get("scope") != "keys":
+        return True
+    if old.get("scope") != "keys" and now.get("scope") == "keys":
+        now = {**now, "sha256": digest(path)}
+    if "link" in old or "link" in now:
+        if old.get("link") != now.get("link"):
+            return True
+        if "target" in old and old["target"] != now.get("target"):
+            return True
+        return "sha256" in old and old["sha256"] != now.get("sha256")
+    return old.get("sha256") != now.get("sha256")
+
+
 def config_changes(root: Path, cases: tuple[tuple[str, ...], ...] | None, recorded: dict | None) -> list[str]:
     if recorded is None:
         return []
@@ -248,7 +297,7 @@ def config_changes(root: Path, cases: tuple[tuple[str, ...], ...] | None, record
         try:
             if not exists(path):
                 changes.append(f"CONFIG 刪除 {rel}")
-            elif config_entry(path) != {k: old[k] for k in ("link", "sha256") if k in old}:
+            elif config_differs(path, old):
                 changes.append(f"CONFIG 變更 {rel}")
         except OSError:
             changes.append(f"CONFIG 變更 {rel}")
@@ -285,6 +334,10 @@ def unlock(root: Path, state: Path, args: list[str]) -> int:
             if "link" in info:
                 if not path.is_symlink() or os.readlink(path) != info["link"]:
                     problems.append(f"修改 {rel}")
+                elif "target" in info and target_state(path) != info["target"]:
+                    problems.append(f"修改 {rel}")
+                elif "sha256" in info and (not path.is_file() or digest(path) != info["sha256"]):
+                    problems.append(f"修改 {rel}")
                 continue
             if path.is_symlink() or digest(path) != info["sha256"]:
                 problems.append(f"修改 {rel}")
@@ -293,21 +346,18 @@ def unlock(root: Path, state: Path, args: list[str]) -> int:
         except OSError:
             problems.append(f"修改 {rel}")
     problems += [f"新增 {rel}" for rel in test_files(root, cases) if rel not in record]
-    drift = config_changes(root, cases, configs)
-    state.unlink()
-    if not seals:
-        print("TEST-LOCK: 未核對封條")
+    drift = [f"TEST-LOCK: {line}" for line in config_changes(root, cases, configs)]
+    lines = [] if seals else ["TEST-LOCK: 未核對封條"]
     if problems:
-        print(f"TEST-LOCK: CHANGED {len(problems)} 個測試檔在鎖定期間被動過")
-        print("\n".join(problems))
-        if drift:
-            print("\n".join(f"TEST-LOCK: {line}" for line in drift))
-        return 3
-    print(f"TEST-LOCK: OK {len(record)} 個測試檔沒有變動，已解鎖")
-    if drift:
-        print("\n".join(f"TEST-LOCK: {line}" for line in drift))
-        return CONFIG_CHANGED
-    return 0
+        lines += [f"TEST-LOCK: CHANGED {len(problems)} 個測試檔在鎖定期間被動過", *problems, *drift]
+        code = 3
+    else:
+        lines += [f"TEST-LOCK: OK {len(record)} 個測試檔沒有變動，已解鎖", *drift]
+        code = CONFIG_CHANGED if drift else 0
+    print("\n".join(lines))
+    sys.stdout.flush()
+    state.unlink()
+    return code
 
 
 def main(argv: list[str]) -> int:

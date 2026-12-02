@@ -42,8 +42,8 @@ description: 主線編排、子代理執行的多輪開發流程。用於需要�
 | 大小 | 怎麼認 | 文件 | 誰寫紅燈 | 誰改產品碼 | 審查 | 測試層 |
 |---|---|---|---|---|---|---|
 | 小修復 | 單檔、行為不變（文案、樣式、註解） | 不建；照 CLAUDE.md 反饋循環 | 不用 | 主線 | 不用 | L1 |
-| 小 bug | 一兩個檔、行為有改 | 輕案檔一份 | 測試代理 | 實作代理，第一行 `TESTS=locked` | 獨立審查 1 輪 | L1（含重現測試） |
-| 中等功能 | 單一模組、需求清楚 | implementation_plan＋task＋walkthrough | 測試代理 | 實作代理 | 設計對抗 1 輪（四之一）；送審後最多 3 輪 | 每輪 L1，收官 L2 |
+| 小 bug | 一兩個檔、行為有改 | 輕案檔一份 | 測試代理 | 實作代理，第一行 `TESTS=locked` | 獨立審查 1 輪；高風險照多輪，上限 3 輪 | L1（含重現測試） |
+| 中等功能 | 單一模組、需求清楚 | implementation_plan＋task＋walkthrough | 測試代理 | 實作代理 | 設計對抗 1 輪（四之一）；獨立審查 1 輪，修正後主線複驗；高風險才多輪，上限 3 輪（code-review.md「Review Convergence」） | 每輪 L1，收官 L2 |
 | 中等・單檔 | 只新增一個檔，沒有外部副作用（不動資料庫結構、網路、金流、權限、既有介面），`risk-paths` 沒命中 | 同中等；計畫可精簡，但 AC、追溯表、測試清單、檔案地圖必留 | 實作代理自己，照 Canon TDD 一條一條紅轉綠 | 同一個實作代理 | 同中等；設計對抗改成攻擊測試清單 | 每輪 L1，收官 L2 |
 | 大功能 | 跨模組、動資料模型或權限 | 同中等，加介面與檔案歸屬（六） | 測試代理 | 實作代理 | 同中等；審查換模型（四之二） | 同中等；規劃輪量一次扇出（六） |
 | 緊急修正 | 正式環境壞了 | 輕案檔，盤查只寫原因＋同類位置 | 測試代理先寫重現測試 | 實作代理 | 事後 1 輪 | L1（含重現測試）；部署前 L2 |
@@ -87,6 +87,8 @@ description: 主線編排、子代理執行的多輪開發流程。用於需要�
 | 收尾 | QA | `qa-flow` 的端對端驗證與測試報告；對人交付另出一份實機驗收報告 | 測試報告 |
 
 預設：中等以上、需求要從文件或口述轉成驗收情境的走整條；需求與驗收條件已經清楚的從 SA 接；小修復與輕案不用角色鏈。
+
+**gsd、paul、opsx 指令**（Dex 2026-12-02 定）：三套都能直接叫，各階段可搭配哪些、跑的時候怎麼收口（產物同步進案子資料夾、延後項目進 backlog、commit 由主線、執行類與主線的差別），見全域 CLAUDE.md「gsd、paul、opsx 與主線的協調」（本 repo 範例：`rules/CLAUDE-global-excerpt.md`）。
 
 ## 一、什麼該派、什麼不該派
 
@@ -363,9 +365,9 @@ echo DONE
                            # 含問題的舊輸出改名或刪除，不留在交付目錄
 16. 每條檢查記三態          # 通過／未通過／無法執行。逾時、找不到程式（exit 127）、被沙箱擋下＝無法執行：
                            # 不算代理做錯，也不算通過；回報寫明哪一條、為什麼跑不起來、怎麼讓它跑
-17. 接線檢查                # 新檔過三層：存在／有實質內容／有被引用（Dex 2026-12-01 定）；步驟與 grep 樣式見
-                           # code-review.md「Wiring Check」，命中逐筆裁決；文字檢查，用過兩三個案子再做成工具
-18. test-timing check       # 本輪開始時記下時間（`date -Iseconds`），結尾跑 `test-timing check --layer <層> --since <本輪開始時間>`；
+17. 接線檢查                # `stub-scan --base <分支> [--plan implementation_plan.md]`：exit 3＝列出空殼、沒被引用的新檔、計畫列了卻不存在的檔，每筆裁決（真空殼→修正輪；刻意的→一行理由，或在該行寫 `stub-scan: ok <理由>`）；exit 2＝錯誤。新檔過三層：存在／有實質內容／有被引用（Dex 2026-12-01 定）；步驟與 grep 樣式見
+                           # code-review.md「Wiring Check」，工具沒涵蓋的（寫死回傳值、沒用到的查詢結果）照該節人工看
+18. test-timing check       # 本輪開始時記下時間（`date -Iseconds`），結尾跑 `test-timing check --layer <層> --since <本輪開始時間>`，一次只查一層，本輪跑過的每一層各查一次；
                            # exit 3＝有組 SLOW，停下跑 test-runtime-review；exit 2＝本輪沒有任何包起來跑的紀錄；exit 64＝用法錯誤；平行輪各代理用不同的 `--suite`（紀錄跨 worktree 共用，同名會互相蓋掉）
 ```
 
@@ -497,7 +499,7 @@ echo DONE
 - 程式碼與文件**分兩個 commit**
 - commit 訊息寫「為什麼」與「實測數字」，不只寫「做了什麼」
 - 子代理不 commit；主線複驗後才 commit
-- **每輪複驗過就立刻 commit，不要累積到收官**——session 可能隨時中斷，
+- **每輪複驗過就立刻 commit，不要累積到收官**（派工案以「一輪」為 commit 單位，取代「以 task.md 區塊為單位」；複驗時看 `git status`／`git diff` 是複驗步驟，寫 commit 訊息時不再為了訊息重讀一次）——session 可能隨時中斷，
   未入庫的綠燈等於沒發生
 - 被 gitignore 的專案文件要 `git add -f`（各 repo 情況見其 CLAUDE.md）
 - **大功能收官做跨輪整合檢查**（Dex 2026-12-01 定）：以案子起點為 base 跑一次接線檢查（code-review.md「Wiring Check」），
@@ -509,7 +511,7 @@ echo DONE
 
 - **開工先分流 backlog**（Dex 2026-12-01 定）：讀 repo 的 `ai/backlog.md`，每條分成已解決／緊急／這次順手做／可以等，寫進 implementation_plan。
 - **定稿前計畫自檢**（Dex 2026-12-01 定）：照 dev-workflow 範本 §1「AC 追溯」「計畫自檢」逐項過，沒過不定稿。文字檢查，用過兩三個案子再做成工具。
-  禁用字句：`grep -nE 'TBD|TODO|待定|適當處理|視情況|補測試|之後再說' implementation_plan.md task.md` 要 0 命中；AC 對齊：`diff <(grep -oE 'AC[0-9]+' implementation_plan.md | sort -u) <(grep -oE 'AC[0-9]+' task.md | sort -u)` 要無輸出。
+  禁用字句：`grep -nE 'TBD|TODO|待定|適當處理|視情況|補測試|之後再說' implementation_plan.md task.md` 要 0 命中；AC 對齊：`ac-trace --plan implementation_plan.md --task task.md` 要 exit 0（exit 3＝有 AC 沒對到 task 或測試、或 task.md 用了「AC1～AC8」這種範圍寫法；exit 2＝找不到 AC 或追溯表，是錯誤不是通過；工具在本 repo `rules/bin/ac-trace`）。收尾時加 `--walkthrough walkthrough.md` 再跑一次，核對每條 AC 都有結果與證據。
 - **要新增共用檔時量一次扇出**（路由表、registry、barrel export、共用元件）：跑 `vitest related --run <檔>`、`jest --findRelatedTests <檔>`
   或自己的扇出計數腳本，數字寫進 implementation_plan；>30% 代表有匯集點（testing.md「Slow Suites」第 0 項）。
 - 產出必須含**檔案地圖（含行號錨點）**，讓實作代理直接信任、不重讀。

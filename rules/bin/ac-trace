@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""檢查每條驗收條件（AC）都對到 task 與測試。"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+PREFIX_RE = re.compile(r"^(?:[-*+]\s+|\d+[.)]\s+|#+\s+|\[[ xX]\]\s+|\*\*|__|`)")
+DEF_AT_START_RE = re.compile(r"AC(\d+)(?!\d)")
+
+
+def definitions(text: str) -> list[int]:
+    """表格以外，一行去掉清單、標題、核取方塊、強調記號後開頭是 AC<數字> 就算定義（可重複）。"""
+    found = []
+    for ln in text.splitlines():
+        t = ln.strip()
+        if t.startswith("|"):
+            continue
+        while True:
+            m = PREFIX_RE.match(t)
+            if not m:
+                break
+            t = t[m.end():].lstrip()
+        m = DEF_AT_START_RE.match(t)
+        if m:
+            found.append(int(m.group(1)))
+    return found
+
+
+FENCE_RE = re.compile(r"^\s*(```|~~~)")
+
+
+def strip_fences(text: str) -> str:
+    out, fence = [], None
+    for ln in text.splitlines():
+        m = FENCE_RE.match(ln)
+        if fence is None and m:
+            fence = m.group(1)
+        elif fence is not None and ln.strip().startswith(fence):
+            fence = None
+        elif fence is None:
+            out.append(ln)
+    return "\n".join(out) + "\n"
+
+
+def read_md(path: str) -> str:
+    return strip_fences(Path(path).read_text(encoding="utf-8"))
+
+
+def split_row(line: str) -> list[str]:
+    body = line.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|") and not body.endswith("\\|"):
+        body = body[:-1]
+    return [c.strip() for c in re.split(r"(?<!\\)\|", body)]
+
+
+def tables(text: str) -> list[list[list[str]]]:
+    """回傳每張表的列（含表頭列，不含分隔列）。"""
+    out, cur = [], []
+    for ln in text.splitlines() + [""]:
+        if ln.lstrip().startswith("|"):
+            cur.append(ln)
+            continue
+        if cur:
+            rows = [split_row(r) for r in cur]
+            out.append([r for r in rows if not (any(r) and all(re.fullmatch(r":?-{2,}:?", c) for c in r if c))])
+            cur = []
+    return out
+
+
+def find_col(header: list[str], *keys: str) -> int | None:
+    for i, h in enumerate(header):
+        if any(k in h.lower() for k in keys):
+            return i
+    return None
+
+
+def trace_table(text: str):
+    for t in tables(text):
+        h = t[0]
+        if h and h[0].strip("* ").upper() == "AC":
+            tc, xc = find_col(h, "task"), find_col(h, "測試", "test")
+            if tc is not None and xc is not None:
+                return t[1:], tc, xc
+    return None
+
+
+EMPTY = {"", "-", "—", "–", "tbd", "todo", "n/a", "na", "待補", "待定", "待填", "無", "none", "?", "？"}
+BRACKETS = {"(": ")", "（": "）", "[": "]", "［": "］", "【": "】"}
+ID_RE = re.compile(r"^\W*AC(\d+)(?!\d)")
+
+
+def is_empty(cell: str) -> bool:
+    t = cell.strip().strip("*_`").strip()
+    while len(t) >= 2 and BRACKETS.get(t[0]) == t[-1]:
+        t = t[1:-1].strip().strip("*_`").strip()
+    return t.lower() in EMPTY
+
+
+def check_trace(rows, tc: int, xc: int, defined: list[int]) -> list[tuple[int, str, str, str]]:
+    gaps = []
+    by_id = {}
+    for r in rows:
+        m = ID_RE.match(r[0]) if r else None
+        if m:
+            by_id.setdefault(int(m.group(1)), r)
+    for n in sorted(set(by_id) - set(defined)):
+        gaps.append((n, "UNDEFINED", "AC%d" % n, "plan 追溯表出現 plan 沒定義的 AC"))
+    for n in defined:
+        r = by_id.get(n)
+        if r is None:
+            gaps.append((n, "NO-ROW", "AC%d" % n, "追溯表沒有這條 AC 的列"))
+            continue
+        if tc >= len(r) or is_empty(r[tc]):
+            gaps.append((n, "NO-TASK", "AC%d" % n, "追溯表 task 欄是空的"))
+        if xc >= len(r) or is_empty(r[xc]):
+            gaps.append((n, "NO-TEST", "AC%d" % n, "追溯表測試欄是空的"))
+    return gaps
+
+
+CHECK_RE = re.compile(r"^\s*[-*+]\s+\[[ xX]\]\s+(.*)$")
+ANY_AC_RE = re.compile(r"(?<![A-Za-z0-9])AC(\d+)(?!\d)")
+
+
+RANGE_RE = re.compile(r"(?<![A-Za-z0-9])AC(\d+)\s*(?:[～~〜\-–—－]|到|至)\s*(?:AC)?(\d+)(?!\d)")
+
+
+def scan_tasks(text: str) -> tuple[set[int], list[tuple[int, str]]]:
+    """回傳（個別寫到的 AC 編號, 範圍寫法 [(下界, 原文)]）；範圍不算寫到任何一條。"""
+    ids: set[int] = set()
+    ranges: list[tuple[int, str]] = []
+    for ln in text.splitlines():
+        m = CHECK_RE.match(ln)
+        if not m:
+            continue
+        body = m.group(1)
+        for r in RANGE_RE.finditer(body):
+            ranges.append((int(r.group(1)), r.group(0)))
+        body = RANGE_RE.sub(" ", body)
+        ids.update(int(n) for n in ANY_AC_RE.findall(body))
+    return ids, ranges
+
+
+def check_tasks(text: str, defined: list[int]) -> list[tuple[int, str, str, str]]:
+    seen, ranges = scan_tasks(text)
+    gaps = [(n, "NOT-IN-TASKS", "AC%d" % n, "task.md 沒有核取項目寫到這條 AC") for n in defined if n not in seen]
+    gaps += [(n, "UNDEFINED", "AC%d" % n, "task.md 出現 plan 沒定義的 AC") for n in sorted(seen - set(defined))]
+    gaps += [(lo, "RANGE", txt, "task.md 用範圍寫法，不算寫到任何一條，請逐條列出") for lo, txt in ranges]
+    return gaps
+
+
+def result_rows(text: str):
+    """所有表頭第一欄是 AC、又有結果欄與證據欄的表的所有列：[(列, 結果欄, 證據欄)]；沒有這種表回 None。"""
+    out, found = [], False
+    for t in tables(text):
+        h = t[0]
+        if h and h[0].strip("* ").upper() == "AC":
+            rc, ec = find_col(h, "結果", "result"), find_col(h, "證據", "evidence")
+            if rc is not None and ec is not None:
+                found = True
+                out += [(r, rc, ec) for r in t[1:]]
+    return out if found else None
+
+
+def check_walkthrough(rows, defined: list[int]) -> list[tuple[int, str, str, str]]:
+    by_id: dict[int, list] = {}
+    for r, rc, ec in rows:
+        m = ID_RE.match(r[0]) if r else None
+        if m:
+            by_id.setdefault(int(m.group(1)), []).append((r, rc, ec))
+    gaps = []
+    for n in defined:
+        lab, rs = "AC%d" % n, by_id.get(n)
+        if not rs:
+            gaps.append((n, "NO-RESULT", lab, "walkthrough 結果表沒有這條 AC 的列"))
+            continue
+        found = set()
+        for r, rc, ec in rs:
+            res = r[rc] if rc < len(r) else ""
+            ok, bad = "✅" in res, "❌" in res
+            if ok == bad:
+                found.add(("NO-RESULT", "walkthrough 結果欄不是 ✅ 或 ❌"))
+            elif bad:
+                found.add(("FAILED", "walkthrough 結果是 ❌"))
+            if ec >= len(r) or is_empty(r[ec]):
+                found.add(("NO-EVIDENCE", "walkthrough 證據欄是空的"))
+        gaps += [(n, cat, lab, msg) for cat, msg in sorted(found)]
+    return gaps
+
+
+def fail(msg: str) -> int:
+    print("AC-TRACE: ERROR " + msg, file=sys.stderr)
+    return 2
+
+
+def report(gaps: list[tuple[int, str, str, str]], total: int) -> int:
+    if not gaps:
+        print("AC-TRACE: OK %d 條 AC" % total)
+        return 0
+    for _, cat, label, msg in sorted(gaps, key=lambda g: (g[0], g[1], g[2])):
+        print("AC-TRACE: %s %s %s" % (cat, label, msg))
+    return 3
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="ac-trace")
+    ap.add_argument("--plan", required=True)
+    ap.add_argument("--task", required=True)
+    ap.add_argument("--walkthrough")
+    args = ap.parse_args(argv)
+    plan = read_md(args.plan)
+    all_defs = definitions(plan)
+    defined = sorted(set(all_defs))
+    if not defined:
+        return fail("plan 沒有任何 AC 定義（清單項開頭要是 AC<數字>）")
+    tt = trace_table(plan)
+    if tt is None:
+        return fail("plan 找不到追溯表（表頭第一欄 AC，另有 task 欄與測試欄）")
+    gaps = check_trace(tt[0], tt[1], tt[2], defined)
+    gaps += [(n, "DUPLICATE", "AC%d" % n, "plan 定義了 %d 次" % all_defs.count(n)) for n in defined if all_defs.count(n) > 1]
+    task = read_md(args.task)
+    gaps += check_tasks(task, defined)
+    if args.walkthrough:
+        rt = result_rows(read_md(args.walkthrough))
+        if rt is None:
+            return fail("walkthrough 找不到結果表（表頭第一欄 AC，另有結果欄與證據欄）")
+        gaps += check_walkthrough(rt, defined)
+    return report(gaps, len(defined))
+
+
+def run(argv: list[str]) -> int:
+    try:
+        return main(argv)
+    except SystemExit:
+        raise
+    except Exception as e:  # 任何例外都是錯誤（exit 2），不能變成 0 或 3
+        return fail("%s: %s" % (type(e).__name__, e))
+
+
+if __name__ == "__main__":
+    sys.exit(run(sys.argv[1:]))

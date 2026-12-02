@@ -33,7 +33,7 @@ repo 有 `REVIEW.md` 時附 `risk-paths --files <Proposed Changes 列的檔>` �
 | AC1 | | |
 
 ### 計畫自檢（定稿前逐項過；文字檢查，用過兩三個案子再做成工具。Dex 2026-12-01 定）
-- [ ] AC 都有 task 與測試：跑 dispatch-round 六「計畫自檢」的 AC 對齊指令，無輸出；追溯表沒有空格
+- [ ] AC 都有 task 與測試：`ac-trace --plan implementation_plan.md --task task.md` exit 0（工具在本 repo `rules/bin/ac-trace`；task.md 每條 AC 個別寫，不寫「AC1～AC8」）
 - [ ] 規格裡每個端點、每條驗證規則都有 AC（不起眼的端點與沒明寫的驗證規則最常漏）
 - [ ] 沒有不做決定的字句：跑 dispatch-round 六「計畫自檢」的禁用字句 grep，0 命中（命中就改成具體決定）
 - [ ] 前後任務用的型別、方法、檔名一致（同一個東西只有一個名字）
@@ -119,16 +119,16 @@ repo 有 `REVIEW.md` 時附 `risk-paths --files <Proposed Changes 列的檔>` �
 - `PLAN.md`：專案願景、架構、目錄結構、各 Phase checklist 與完成狀態、關鍵決策紀錄。
 - `GUIDE.md`：快速開始、指令總覽、各流程說明、目前功能狀態、疑難排解。
 
-下面的 § 編號是作者自己專案的章節，換成你的。
+章節編號每個專案不同：更新前先讀該專案的 PLAN.md／GUIDE.md，照它現有的章節放；專案沒有這兩份文件就跳過本節，並在 walkthrough 記一句。
 
 ### PLAN.md 更新範圍
 
 | 觸發情境 | 更新哪個 Section |
 |----------|-----------------|
-| Phase/Section 完成 | §11：對應 Phase 標記 ✅、填完成日期、更新 checklist |
-| 新增流程/管線 | §6 內容生產管線 或對應架構章節 |
-| 架構或目錄結構變更 | §3 目錄結構 |
-| 重要決策（技術選型、方案取捨） | §12 關鍵決策紀錄 |
+| Phase/Section 完成 | 實作階段章節：對應 Phase 標記 ✅、填完成日期、更新 checklist |
+| 新增流程/管線 | 對應的流程或架構章節 |
+| 架構或目錄結構變更 | 目錄結構章節 |
+| 重要決策（技術選型、方案取捨） | 關鍵決策紀錄章節 |
 
 #### Phase 完成格式範例
 
@@ -152,12 +152,12 @@ repo 有 `REVIEW.md` 時附 `risk-paths --files <Proposed Changes 列的檔>` �
 
 | 觸發情境 | 更新哪個 Section |
 |----------|-----------------|
-| 新增 CLI 指令或 IDE skill | §2 指令總覽表格（對應情境分組 A-H） |
+| 新增 CLI 指令或 IDE skill | 指令總覽表格（照既有的情境分組） |
 | 新增流程/管線 | 對應 Section（含流程圖 + I/O 表） |
-| 架構或目錄結構變更 | §7 檔案架構與分類 |
-| Phase 完成 | §12 功能狀態表 |
+| 架構或目錄結構變更 | 檔案架構章節 |
+| Phase 完成 | 功能狀態表 |
 
-#### 指令總覽表格格式（§2）
+#### 指令總覽表格格式
 
 ```markdown
 | 順序 | 指令 | 類型 | 說明 | 輸出位置 |

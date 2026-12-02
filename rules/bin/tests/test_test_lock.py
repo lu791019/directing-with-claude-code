@@ -1,4 +1,6 @@
 """test-lock：只實作輪期間把測試檔設成唯讀，解鎖時核對有沒有被動過。"""
+from __future__ import annotations
+
 import hashlib
 import json
 import os
@@ -273,7 +275,7 @@ def test_ai_spec_below_a_tests_dir_is_not_a_case_folder(repo: Path):
     assert not writable(nested / "helpers.py")
 
 
-def test_multi_segment_case_root_from_workflow_json_is_a_case_folder(repo: Path):
+def test_multi_segment_case_root_from_project_json_is_a_case_folder(repo: Path):
     (repo / ".claude").mkdir()
     (repo / ".claude" / "project.json").write_text(json.dumps({"paths": {"caseRoot": "docs/plan"}}))
     case = repo / "docs" / "plan" / "spec" / "case-a"
@@ -561,12 +563,12 @@ def test_legacy_plain_hash_config_record_still_unlocks(repo: Path):
     run(repo, "lock")
     state = state_path(repo)
     document = json.loads(state.read_text())
-    document["configs"] = {k: (v if isinstance(v, str) else v["sha256"]) for k, v in document["configs"].items()}
+    document["configs"] = {k: hashlib.sha256((repo / k).read_bytes()).hexdigest() for k in document["configs"]}
     state.write_text(json.dumps(document))
     assert run(repo, "unlock").returncode == 0
     run(repo, "lock")
     document = json.loads(state.read_text())
-    document["configs"] = {k: (v if isinstance(v, str) else v["sha256"]) for k, v in document["configs"].items()}
+    document["configs"] = {k: hashlib.sha256((repo / k).read_bytes()).hexdigest() for k in document["configs"]}
     state.write_text(json.dumps(document))
     (repo / "pytest.ini").write_text("changed\n")
     result = run(repo, "unlock")
@@ -644,3 +646,242 @@ def test_ignored_conftest_is_a_test_file_not_a_config(repo: Path):
     result = run(repo, "lock")
     assert "WATCH 0 個設定檔" in result.stdout, out(result)
     assert "LOCKED 3 個測試檔" in result.stdout
+
+
+# D symlink 目標內容、package.json 範圍
+def test_symlink_config_whose_target_content_changed_is_reported(repo: Path):
+    (repo / "a.cfg").write_text("a")
+    os.symlink("a.cfg", repo / "pytest.ini")
+    run(repo, "lock")
+    (repo / "a.cfg").write_text("addopts")
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert "CONFIG 變更 pytest.ini" in result.stdout
+
+
+def test_symlink_test_file_whose_target_content_changed_is_reported(repo: Path):
+    outside = link_shared(repo)
+    run(repo, "lock")
+    (outside / "shared.json").write_text('{"loosened": true}\n')
+    result = run(repo, "unlock")
+    assert result.returncode == 3, out(result)
+    assert "tests/data.json" in result.stdout
+    assert writable(outside / "shared.json")
+
+
+def test_symlinks_to_directories_or_nowhere_lock_and_unlock_cleanly(repo: Path):
+    (repo / "somedir").mkdir()
+    os.symlink("../somedir", repo / "tests" / "dirlink")
+    os.symlink("missing", repo / "tests" / "broken")
+    os.symlink("somedir", repo / "tox.ini")
+    os.symlink("missing.cfg", repo / "setup.cfg")
+    result = run(repo, "lock")
+    assert result.returncode == 0, out(result)
+    assert "WATCH 2 個設定檔" in result.stdout
+    (repo / "somedir" / "new.txt").write_text("x")
+    result = run(repo, "unlock")
+    assert result.returncode == 0, out(result)
+
+
+def test_link_only_legacy_records_do_not_report_target_content_changes(repo: Path):
+    outside = link_shared(repo)
+    (repo / "a.cfg").write_text("a")
+    os.symlink("a.cfg", repo / "pytest.ini")
+    run(repo, "lock")
+    state = state_path(repo)
+    document = json.loads(state.read_text())
+    for group in ("files", "configs"):
+        for entry in document[group].values():
+            if isinstance(entry, dict) and "link" in entry:
+                entry.pop("sha256", None)
+    state.write_text(json.dumps(document))
+    (outside / "shared.json").write_text("changed\n")
+    (repo / "a.cfg").write_text("changed")
+    result = run(repo, "unlock")
+    assert result.returncode == 0, out(result)
+    assert "CONFIG" not in out(result)
+
+
+def test_symlink_test_file_is_still_not_chmodded_and_records_target_hash(repo: Path):
+    outside = link_shared(repo)
+    run(repo, "lock")
+    assert writable(outside / "shared.json")
+    entry = json.loads(state_path(repo).read_text())["files"]["tests/data.json"]
+    assert entry["link"] == "../outside/shared.json"
+    assert entry["sha256"] == hashlib.sha256(b"{}\n").hexdigest()
+
+
+def write_pkg(repo: Path, **data) -> None:
+    (repo / "package.json").write_text(json.dumps(data, indent=1))
+
+
+def test_package_json_changes_outside_test_keys_are_not_reported(repo: Path):
+    write_pkg(repo, version="1.0.0", dependencies={"a": "1"}, scripts={"test": "jest"}, name="x")
+    run(repo, "lock")
+    write_pkg(repo, name="renamed", version="2.0.0", dependencies={"a": "2", "b": "1"}, scripts={"test": "jest"})
+    result = run(repo, "unlock")
+    assert result.returncode == 0, out(result)
+    assert "CONFIG" not in out(result)
+
+
+@pytest.mark.parametrize("key,old,new", [
+    ("scripts", {"test": "jest"}, {"test": "jest --passWithNoTests"}),
+    ("jest", {"bail": 0}, {"bail": 1}),
+    ("vitest", {"a": 1}, {"a": 2}),
+    ("mocha", {"a": 1}, {"a": 2}),
+    ("ava", {"a": 1}, {"a": 2}),
+    ("nyc", {"a": 1}, {"a": 2}),
+    ("c8", {"a": 1}, {"a": 2}),
+    ("type", "commonjs", "module"),
+])
+def test_package_json_test_keys_changes_are_reported(repo: Path, key: str, old, new):
+    write_pkg(repo, version="1", **{key: old})
+    run(repo, "lock")
+    write_pkg(repo, version="1", **{key: new})
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert "CONFIG 變更 package.json" in result.stdout
+
+
+def test_package_json_adding_or_removing_a_test_key_is_reported(repo: Path):
+    write_pkg(repo, version="1")
+    run(repo, "lock")
+    write_pkg(repo, version="1", scripts={"test": "true"})
+    assert run(repo, "unlock").returncode == 4
+    run(repo, "lock")
+    write_pkg(repo, version="1")
+    assert run(repo, "unlock").returncode == 4
+
+
+def test_package_json_legacy_whole_file_record_is_compared_whole_file(repo: Path):
+    write_pkg(repo, version="1", scripts={"test": "jest"})
+    run(repo, "lock")
+    state = state_path(repo)
+    document = json.loads(state.read_text())
+    document["configs"]["package.json"] = {"sha256": hashlib.sha256((repo / "package.json").read_bytes()).hexdigest()}
+    state.write_text(json.dumps(document))
+    assert run(repo, "unlock").returncode == 0
+    run(repo, "lock")
+    document = json.loads(state.read_text())
+    document["configs"]["package.json"] = {"sha256": hashlib.sha256((repo / "package.json").read_bytes()).hexdigest()}
+    state.write_text(json.dumps(document))
+    write_pkg(repo, version="2", scripts={"test": "jest"})
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert "CONFIG 變更 package.json" in result.stdout
+
+
+@pytest.mark.parametrize("content", ["{broken", "[]", '"text"'])
+def test_unparsable_or_non_object_package_json_at_lock_falls_back_to_whole_file(repo: Path, content: str):
+    (repo / "package.json").write_text(content)
+    run(repo, "lock")
+    assert "scope" not in json.loads(state_path(repo).read_text())["configs"]["package.json"]
+    assert run(repo, "unlock").returncode == 0
+    run(repo, "lock")
+    (repo / "package.json").write_text(content + " ")
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+
+
+def test_package_json_that_becomes_unparsable_at_unlock_is_a_change(repo: Path):
+    write_pkg(repo, version="1", scripts={"test": "jest"})
+    run(repo, "lock")
+    (repo / "package.json").write_text("{broken")
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert "CONFIG 變更 package.json" in result.stdout
+
+
+def test_other_config_files_are_still_compared_whole_file(repo: Path):
+    (repo / "pyproject.toml").write_text('[project]\nversion = "1"\n')
+    run(repo, "lock")
+    (repo / "pyproject.toml").write_text('[project]\nversion = "2"\n')
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert "CONFIG 變更 pyproject.toml" in result.stdout
+
+
+def test_usage_mentions_package_json_scope(repo: Path):
+    assert "package.json 只比對" in run(repo, "bogus").stderr
+
+
+@pytest.mark.parametrize("name", ["jest.config.json", ".mocharc.json"])
+def test_other_json_configs_are_compared_whole_file(repo: Path, name: str):
+    (repo / name).write_text('{"a": 1}')
+    run(repo, "lock")
+    (repo / name).write_text('{"a": 2}')
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert f"CONFIG 變更 {name}" in result.stdout
+
+
+def test_symlink_test_file_whose_target_disappears_is_reported(repo: Path):
+    outside = link_shared(repo)
+    run(repo, "lock")
+    (outside / "shared.json").unlink()
+    result = run(repo, "unlock")
+    assert result.returncode == 3, out(result)
+    assert "tests/data.json" in result.stdout
+
+
+# E 斷掉的 symlink 被接上、3.9 收集、輸出失敗不丟狀態
+def test_broken_test_symlink_connected_to_a_real_file_while_locked_is_reported(repo: Path):
+    os.symlink("../gen/real.py", repo / "tests" / "test_b.py")
+    run(repo, "lock")
+    (repo / "gen").mkdir()
+    (repo / "gen" / "real.py").write_text("def test_b(): assert 1\n")
+    result = run(repo, "unlock")
+    assert result.returncode == 3, out(result)
+    assert "tests/test_b.py" in result.stdout
+
+
+def test_broken_config_symlink_connected_while_locked_is_reported(repo: Path):
+    os.symlink("gen.cfg", repo / "pytest.ini")
+    run(repo, "lock")
+    (repo / "gen.cfg").write_text("[pytest]\naddopts = -k nothing\n")
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert "CONFIG 變更 pytest.ini" in result.stdout
+
+
+def test_symlink_target_turning_into_a_directory_or_missing_is_reported(repo: Path):
+    os.symlink("../dirt", repo / "tests" / "test_d.py")
+    os.symlink("dirt", repo / "tox.ini")
+    (repo / "dirt").mkdir()
+    run(repo, "lock")
+    (repo / "dirt").rmdir()
+    result = run(repo, "unlock")
+    assert result.returncode == 4 or result.returncode == 3, out(result)
+    assert "tests/test_d.py" in result.stdout
+    assert "CONFIG 變更 tox.ini" in result.stdout
+
+
+def test_records_without_target_field_do_not_report_a_connected_symlink(repo: Path):
+    os.symlink("../gen/real.py", repo / "tests" / "test_b.py")
+    os.symlink("gen.cfg", repo / "pytest.ini")
+    run(repo, "lock")
+    state = state_path(repo)
+    document = json.loads(state.read_text())
+    for group in ("files", "configs"):
+        for entry in document[group].values():
+            if isinstance(entry, dict):
+                entry.pop("target", None)
+    state.write_text(json.dumps(document))
+    (repo / "gen").mkdir()
+    (repo / "gen" / "real.py").write_text("def test_b(): assert 1\n")
+    (repo / "gen.cfg").write_text("x\n")
+    result = run(repo, "unlock")
+    assert result.returncode == 0, out(result)
+    assert "CONFIG" not in out(result)
+
+
+def test_state_file_survives_when_the_result_cannot_be_printed(repo: Path):
+    add_configs(repo)
+    run(repo, "lock")
+    (repo / "pytest.ini").write_text("[pytest]\naddopts = -k nothing\n")
+    result = subprocess.run(["sh", "-c", f'exec "{TOOL}" unlock >&-'], cwd=repo, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert state_path(repo).exists()
+    retry = run(repo, "unlock")
+    assert retry.returncode == 4, out(retry)
+    assert "CONFIG 變更 pytest.ini" in retry.stdout

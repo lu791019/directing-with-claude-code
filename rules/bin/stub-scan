@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""接線檢查的機器版：列出這次改動裡的空殼、沒被引用的新檔、計畫裡沒落地的檔案。
+
+  stub-scan --base <分支或 commit> [--plan <implementation_plan.md>] [-- <路徑>...]
+
+比較基準是 git merge-base <base> HEAD，含未 commit 的改動與未追蹤的新檔。
+只列清單，裁決由人做。exit 0＝沒有命中；3＝有命中；2＝錯誤；64＝用法錯。
+"""
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+STUB_RE = re.compile(
+    r"return\s+(null|\[\]|\{\})\s*;?\s*\}?\s*(//.*|#.*|/\*.*)?$"
+    r"|\bnot\s+implemented\b|\bNotImplemented(Error)?\b"
+    r"|\b(todo|fixme|lorem)\b|\bplaceholder\b(?!\s*[=:])"
+    r"|=>\s*\{\s*\}|(?-i:(^|\s)pass\s*(#.*)?$)",
+    re.IGNORECASE,
+)
+MARKER_RE = re.compile(r"\[(NEW|MODIFY|DELETE)(?:/(?:NEW|MODIFY))*\]\s*`?([^\s`，。：；、）)]+)")
+HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+SNIPPET = 120
+KINDS = ("STUB", "ORPHAN", "MISSING", "NOT-DELETED")
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+ANCHOR_RE = re.compile(r":\d+(-\d+)?$")
+CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
+MAX_READ = 1_500_000
+GENERIC_STEMS = ("index", "__init__", "__main__", "main", "mod")
+WAIVER_RE = re.compile(r"stub-scan:\s*ok\s+\S")
+NOT_CODE = (".md", ".txt", ".rst", ".json", ".lock", ".svg", ".csv", ".map", ".snap")
+
+
+class ToolError(Exception):
+    pass
+
+
+def git(root: str, *args: str) -> str:
+    env = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
+    done = subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", *args],
+                          capture_output=True, text=True, errors="replace", env=env)
+    if done.returncode != 0:
+        raise ToolError("git %s 失敗：%s" % (" ".join(args[:2]), done.stderr.strip()))
+    return done.stdout
+
+
+def added_lines(diff: str) -> list[tuple[int, str]]:
+    found, number = [], 0
+    for line in diff.splitlines():
+        hunk = HUNK_RE.match(line)
+        if hunk:
+            number = int(hunk.group(1))
+        elif number and line.startswith("+"):
+            found.append((number, line[1:]))
+            number += 1
+    return found
+
+
+def load_test_lock():
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "test-lock")
+    if not os.path.isfile(path):
+        raise ToolError("找不到 test-lock（測試檔判定只在它那裡）：%s" % path)
+    loader = importlib.machinery.SourceFileLoader("test_lock_rules", path)
+    spec = importlib.util.spec_from_loader("test_lock_rules", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+class Classifier:
+    def __init__(self, root: str):
+        self.rules = load_test_lock()
+        self.cases = self.rules.case_dirs(Path(root))
+
+    def in_case_folder(self, rel: str) -> bool:
+        return self.rules.in_case_folder(rel.split("/")[:-1], self.cases, False)
+
+    def is_test(self, rel: str) -> bool:
+        return self.rules.is_test(rel, self.cases)
+
+    def is_product(self, rel: str) -> bool:
+        return not (self.is_test(rel) or self.in_case_folder(rel) or rel.lower().endswith(NOT_CODE))
+
+
+def changes(root: str, merge_base: str, specs: list[str]) -> list[tuple[str, bool, list[tuple[int, str]]]]:
+    """(新檔路徑, 是否新增的檔, 新增行) 清單；刪除、純改名、二進位不列。"""
+    out = []
+    status = git(root, "diff", "-z", "--name-status", "-M", merge_base, "--", *specs).split("\0")
+    i = 0
+    while i < len(status) and status[i]:
+        code = status[i][0]
+        names = status[i + 1:i + 3] if code in "RC" else status[i + 1:i + 2]
+        i += 1 + len(names)
+        diff = git(root, "diff", "-U0", merge_base, "--", *names)
+        out.append((names[-1], code == "A", added_lines(diff)))
+    for name in git(root, "ls-files", "-o", "--exclude-standard", "-z", "--", *specs).split("\0"):
+        if name:
+            out.append((name, True, read_added(root, name)))
+    return out
+
+
+def scan(root: str, base: str, specs: list[str]) -> tuple[list[str], int]:
+    merge_base = git(root, "merge-base", base, "HEAD").strip()
+    classifier = Classifier(root)
+    hits = []
+    changes_list = changes(root, merge_base, specs)
+    for name, _is_new, lines in changes_list:
+        if not classifier.is_product(name):
+            continue
+        for number, text in lines:
+            if STUB_RE.search(text) and not WAIVER_RE.search(text):
+                hits.append("STUB-SCAN: STUB %s:%d %s" % (name, number, text[:SNIPPET]))
+    new_files = [n for n, is_new, _ in changes_list if is_new and classifier.is_product(n)]
+    hits.extend(orphans(root, classifier, new_files))
+    scanned = sum(1 for n, _, _ in changes_list if classifier.is_product(n))
+    return hits, scanned
+
+
+def stem_of(rel: str) -> str:
+    parts = rel.split("/")
+    stem = parts[-1].rsplit(".", 1)[0] if "." in parts[-1][1:] else parts[-1]
+    if stem in GENERIC_STEMS and len(parts) > 1:
+        return parts[-2]
+    return stem
+
+
+def orphans(root: str, classifier: Classifier, new_files: list[str]) -> list[str]:
+    if not new_files:
+        return []
+    tracked = [n for n in git(root, "ls-files", "-co", "--exclude-standard", "-z").split("\0") if n]
+    texts = {}
+    for name in tracked:
+        path = os.path.join(root, name)
+        if os.path.isfile(path) and not os.path.islink(path) and os.path.getsize(path) <= MAX_READ:
+            with open(path, "rb") as handle:
+                data = handle.read()
+            if b"\0" not in data[:8000]:
+                texts[name] = data.decode("utf-8", "replace")
+    hits = []
+    for name in (n for n in new_files if n in texts):
+        stem = stem_of(name)
+        pattern = re.compile(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % re.escape(stem))
+        others = [n for n in texts if n != name and pattern.search(texts[n])]
+        if any(classifier.is_product(n) for n in others):
+            continue
+        note = "（只有測試提到）" if any(classifier.is_test(n) for n in others) else ""
+        hits.append("STUB-SCAN: ORPHAN %s 沒有其他檔案提到 %s%s" % (name, stem, note))
+    return hits
+
+
+def read_added(root: str, name: str) -> list[tuple[int, str]]:
+    path = os.path.join(root, name)
+    if not os.path.isfile(path) or os.path.islink(path):
+        return []
+    with open(path, "rb") as handle:
+        data = handle.read()
+    if b"\0" in data[:8000]:
+        return []
+    return list(enumerate(data.decode("utf-8", "replace").splitlines(), 1))
+
+
+def plan_paths(plan: str) -> tuple[list[str], list[str]]:
+    """(必須存在的路徑, 必須已刪除的路徑)：檔案地圖小節的反引號路徑，加全文 [NEW]／[MODIFY]／[DELETE] 標記後的路徑。"""
+    try:
+        with open(plan, encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+    except OSError as err:
+        raise ToolError("讀不到計畫檔 %s：%s" % (plan, err.strerror))
+    level, in_map, in_fence = None, False, False
+    present, deleted, marked = [], [], False
+    for line in lines:
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        heading = HEADING_RE.match(line)
+        if heading and in_map and len(heading.group(1)) <= level:
+            in_map = False
+        if heading and level is None and "檔案地圖" in heading.group(2):
+            level, in_map = len(heading.group(1)), True
+        elif in_map:
+            present.extend(m for m in (ANCHOR_RE.sub("", c) for c in CODE_SPAN_RE.findall(line)) if looks_like_path(m))
+        for kind, path in MARKER_RE.findall(line):
+            marked = True
+            path = ANCHOR_RE.sub("", path)
+            (deleted if kind == "DELETE" else present).append(path)
+    if level is None and not marked:
+        raise ToolError("計畫檔 %s 找不到標題含「檔案地圖」的小節，也沒有 [NEW]／[MODIFY]／[DELETE] 標記" % plan)
+    return list(dict.fromkeys(present)), list(dict.fromkeys(deleted))
+
+
+def looks_like_path(text: str) -> bool:
+    if re.search(r"\s|[()<>*|=:]", text) or text.startswith(("http", "-")):
+        return False
+    return "/" in text or bool(re.search(r"\.[A-Za-z][A-Za-z0-9]{0,7}$", text))
+
+
+def check_specs(root: str, base: str, specs: list[str]) -> None:
+    merge_base = git(root, "merge-base", base, "HEAD").strip()
+    for spec in specs:
+        if os.path.lexists(os.path.join(root, spec)):
+            continue
+        try:
+            git(root, "rev-parse", "--verify", "--quiet", "%s:%s" % (merge_base, spec))
+        except ToolError:
+            raise ToolError("-- 後面的路徑不存在於工作樹，也不在 merge-base：%s" % spec)
+
+
+def plan_hits(root: str, plan: str) -> list[str]:
+    present, deleted = plan_paths(plan)
+    hits = ["STUB-SCAN: MISSING %s" % p for p in present if not os.path.exists(os.path.join(root, p))]
+    hits += ["STUB-SCAN: NOT-DELETED %s" % p for p in deleted if os.path.exists(os.path.join(root, p))]
+    return hits
+
+
+class UsageError(Exception):
+    pass
+
+
+def parse(argv: list[str]) -> tuple[str, str | None, list[str]]:
+    rest = argv[argv.index("--") + 1:] if "--" in argv else []
+    args = argv[:argv.index("--")] if "--" in argv else argv
+    options, i = {}, 0
+    while i < len(args):
+        if args[i] not in ("--base", "--plan") or i + 1 >= len(args):
+            raise UsageError(args[i])
+        options[args[i]] = args[i + 1]
+        i += 2
+    if "--base" not in options:
+        raise UsageError("--base")
+    return options["--base"], options.get("--plan"), rest
+
+
+def main(argv: list[str]) -> int:
+    try:
+        base, plan, specs = parse(argv)
+    except UsageError as err:
+        print("用法：stub-scan --base <分支或 commit> [--plan <implementation_plan.md>] [-- <路徑>...]"
+              "（問題出在 %s）" % err, file=sys.stderr)
+        return 64
+    try:
+        root = git(".", "rev-parse", "--show-toplevel").strip()
+        specs = [os.path.relpath(os.path.abspath(p), root) for p in specs]
+        try:
+            git(root, "rev-parse", "--verify", "--quiet", base + "^{commit}")
+        except ToolError:
+            raise ToolError("找不到 base：%s" % base)
+        check_specs(root, base, specs)
+        hits, scanned = scan(root, base, specs)
+        if plan:
+            hits = plan_hits(root, plan) + hits
+    except ToolError as err:
+        print("stub-scan 錯誤：%s" % err, file=sys.stderr)
+        return 2
+    for hit in hits:
+        print(hit)
+    if not hits:
+        print("STUB-SCAN: OK 掃了 %d 個檔%s" % (scanned, "（範圍內沒有改動）" if specs and not scanned else ""))
+        return 0
+    counts = {kind: sum(1 for h in hits if h.startswith("STUB-SCAN: %s " % kind)) for kind in KINDS}
+    shown = [k for k in KINDS if k != "NOT-DELETED" or counts[k]]
+    print("STUB-SCAN: %d 筆待裁決（%s）" % (len(hits), "／".join("%s %d" % (k, counts[k]) for k in shown)))
+    return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

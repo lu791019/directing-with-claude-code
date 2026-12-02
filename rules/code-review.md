@@ -87,7 +87,7 @@ The one place for deferred items, one file per repo (Dex 2026-12-01). Each entry
 
 ## Wiring Check (接線檢查)
 
-Green tests prove only what the tests touch; stubs hide in untested wiring. Main-session re-verification (dispatch-round §4 item 17) checks every new or changed file at three levels (Dex 2026-12-01). Text check for now; make it a tool after two or three cases.
+Green tests prove only what the tests touch; stubs hide in untested wiring. Main-session re-verification (dispatch-round §4 item 17) checks every new or changed file at three levels (Dex 2026-12-01). Run `~/bin/stub-scan` (source: `rules/bin/stub-scan`) as `stub-scan --base <base> [--plan implementation_plan.md] [-- <src dirs>]` first: it lists stub-shaped added lines (STUB), new product files nothing but tests mentions (ORPHAN) and files the plan's file map promised that do not exist (MISSING); exit 3 = hits to rule on, exit 2 = error, never a pass. The steps below are what it automates and what to do by hand where it does not reach (hard-coded return values, unused query results).
 1. **Exists**: `git diff --name-status $(git merge-base <base> HEAD)` lists every file the plan promised.
 2. **Real content**: grep the added lines of product code for stub shapes (add `-- <src dirs>` to the `git diff`; case documents, trial scripts and tests are not product code), then read each hit:
    `git diff $(git merge-base <base> HEAD) -U0 | grep -nE '^\+.*(return (null|\[\]|\{\});?\s*$|[Nn]ot [Ii]mplemented|NotImplementedError|TODO|FIXME|placeholder|lorem|=> \{\}|[[:space:]]pass[[:space:]]*$)'`
