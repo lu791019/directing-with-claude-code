@@ -9,7 +9,7 @@ Record the tier in `implementation_plan.md` (see `~/.claude/templates/dev-workfl
 
 | Tier | Typical scope | Required |
 |------|---------------|----------|
-| **High** | Money/payments, data loss or migration, outbound sends (email/post/webhook), auth/permissions, prod deploy | Acceptance criteria written first + tests written by a separate agent or the main session (not the implementer) + adversarial review + mutation sampling + Dex verifies by hand before release |
+| **High** | Money/payments, data loss or migration, outbound sends (email/post/webhook), auth/permissions, prod deploy | Acceptance criteria written first + tests written by a separate agent or the main session (not the implementer) + adversarial review + mutation sampling + Dex verifies by hand before release (one item at a time, "do X → expect Y"; recorded in walkthrough「親驗紀錄」, `templates/dev-workflow.md` §4) |
 | **Medium** | Core feature logic, integrations, scheduled jobs | Acceptance criteria + tests + every new test proven once (break the code → RED → restore → GREEN) + main-session re-verification (do not trust agent self-report) |
 | **Low** | Copy, styling, internal docs, one-off scripts | Feedback loop (run → test → lint) is enough |
 
@@ -28,7 +28,7 @@ MANDATORY loop:
 4. **Refactor** (optional), only on green, only what this round needs. Do not add unit tests for internal structure extracted while refactoring.
 5. New scenarios discovered → add to the list → back to 1. Done when the list is empty.
 
-Forbidden: turning the whole list into tests first, then making them pass one by one.
+Forbidden: turning the whole list into tests first, then making them pass one by one. Exception: when the red round and the implement round go to two different agents (dispatch-round §0), the test agent writes the whole approved list in one round — each test still has to be seen failing for the right reason before it is committed.
 
 Characterization tests (green before the code exists: invariants, "X still does not happen") are not RED evidence. List them separately in the test record, each with mutation proof (break the guarded behaviour → RED → restore → GREEN). A green-from-the-start test without that proof is rewritten or deleted.
 
@@ -50,13 +50,14 @@ Rules:
 - High-tier paths (money, auth/permissions, migrations, outbound sends) keep layer-2 coverage of every distinct **code path**, not every input combination.
 - **DB isolation:** layer 2 defaults to rollback isolation (SQLAlchemy `join_transaction_mode="create_savepoint"`; EF Core `BeginTransaction()` never committed). Under rollback a real COMMIT never happens — High paths that depend on real commits, locks or triggers use a per-worker template database (`CREATE DATABASE … TEMPLATE …`, terminate other connections to the template first).
 - **Test doubles:** real implementation > fake (with a contract test against the real one) > stub > interaction verification. Only replace dependencies you do not control (payment, mail, LLM API, webhooks); your own DB stays real. Interaction checks only for state-changing calls (save/send).
-- **Inner loop vs outer loop** (L0/L1/L2, see "Slow Suites"): while implementing, run all layer-1 tests + the layer-2 files touched by the change (seconds). Use affected-only selection when available (`pytest --testmon`, `vitest related <files> --run`, `jest --findRelatedTests`, `dotnet test --filter`). The full suite runs once in CI / before deploy — never on every edit.
+- **Inner loop vs outer loop** (L0/L1/L2, see "Slow Suites"): while implementing, run all layer-1 tests + the layer-2 files touched by the change (seconds). Use affected-only selection when available (`pytest --testmon`, `vitest related <files> --run`, `jest --findRelatedTests`, `dotnet test --filter`). The full suite (L2) runs only at merge points — locally every 2–3 rounds, at case close and after merge (dispatch-round §4 item 5, §5), plus CI / before deploy — never on every edit.
 - **Shared machine:** never several full suites at once on one machine. Every test command an agent runs states a worker cap — `pytest -n 2`, `--maxWorkers=2`, Playwright `--workers=2`, `PYTEST_XDIST_AUTO_NUM_WORKERS` — because "auto" sizes each process to the whole machine *(practice)*. Check `uptime` first; under high load, queue instead of running.
 - Report tests by layer ("pure 70 / integration 12 / e2e 2"), not only a total. Review flags layer-2 tests that only vary the inputs of an already-covered pure rule.
 
 ## Slow Suites: Measure First
 
 Run the `test-runtime-review` skill for any "tests are slow" question — it measures before proposing changes. Run tiers: **L0** every save = only the test being written (or `-k`/one class); **L1** each round / before commit = all layer-1 + affected tests; **L2** merge points / before deploy = everything, one session per machine. L1 may over-run, never under-run; L2 is the safety net and is never skipped.
+Wrap every L1/L2 run (not L0) in `~/bin/test-timing run --layer L1|L2 [--suite <name>] -- <cmd>`; it prints `TEST-TIMING: SLOW` when L1 > 600 s or L2 ≥ 50% slower than the median of the last 3 green, non-SLOW L2 runs of the same suite (default suite = the command string) — then stop and run `test-runtime-review` (Dex 2026-12-01; `test-timing` is not included in this repo — any wrapper that records duration per layer and flags these thresholds will do). History: `test-timing show`. Where it is stored: inside git, `$(git rev-parse --git-common-dir)/test-timings.jsonl` (shared by every worktree, never in `git status`); outside git, `~/.claude/logs/test-timings/<percent-encoded absolute path>.jsonl`. End of round: `test-timing check --layer <L> --since <round start>` — exit 3 = some suite SLOW, exit 2 = no wrapped run in range (dispatch-round §4 item 18).
 
 0. Fan-out first: if changing one ordinary business file selects > 30% of tests, there is a hub (router table, DI composition, barrel export, a fat shared fixture/`conftest` autouse) — cutting it usually beats every other lever.
 1. Measure before changing anything: `pytest --durations=20 --durations-min=1.0`, `vitest --slowTestThreshold`, `dotnet test` TRX durations. Compare `time` real vs user (waiting vs CPU). Whole-number durations (3.00 s, 10.00 s) are usually timeouts or sleeps.
@@ -73,6 +74,8 @@ Delete a test only when **all** hold: a lower layer already asserts the same beh
 ## Flaky Tests
 
 A flaky test is a bug: fix it or quarantine it with an owner — never hide it behind retries. A suite whose flaky rate nears 1% has lost its value as a signal.
+- Fixed waits become condition waits: wait until the real condition holds, not for N seconds. Review greps new tests for `sleep`／`waitForTimeout`／`Thread.Sleep` (Dex 2026-12-01).
+- Leftover files or polluted state after a run: `~/bin/find-polluter --check '<exits 0 when clean>' --run '<test cmd with {}>' -- <test files>` (source: `rules/bin/find-polluter`) runs the files one at a time and names the first one that leaves the check dirty (exit 3); `--mode bisect --reset '<cleanup>'` halves a long list.
 
 ## .NET
 
@@ -88,11 +91,11 @@ A flaky test is a bug: fix it or quarantine it with an owner — never hide it b
 
 ## Who May Change Tests
 
-- The agent fixing or implementing code must not loosen tests to get green. Dispatch fix/implement-only rounds with `TESTS=locked` on the first line; `~/.claude/hooks/test-edit-guard.sh` blocks their test-file writes and logs every subagent test edit to `~/.claude/logs/test-edits.jsonl`.
+- The agent fixing or implementing code must not loosen tests to get green. Dispatch fix/implement-only rounds with `TESTS=locked` on the first line; before dispatching, the main session runs `~/bin/test-lock lock` (source: `rules/bin/test-lock`) (test files read-only, hashes recorded); at re-verification `test-lock unlock <seal>` (the seal printed by `lock`, kept by the main session) exits 3 and names every test file changed, added or deleted while locked — this also catches shell writes. Exit 4 = tests untouched and unlocked, but a watched test config (`pytest.ini`, `pyproject.toml`, `conftest.py`, jest/vitest/playwright config…, and the test-related keys of `package.json`; hashed at lock, not made read-only) was changed, added or deleted: the main session reads each listed diff and rules it needed-by-the-implementation or a way to skip tests (send back). `~/.claude/hooks/test-edit-guard.sh` additionally blocks their Write／Edit on test files and logs every subagent test edit to `~/.claude/logs/test-edits.jsonl`.
 - Every implement brief also states: **"If a test contradicts the requirement, stop and explain — do not work around it."** (In reported experiments this one instruction sharply cut test-cheating.)
 - If a test is wrong, the agent stops and reports which assertion and why; the main session decides.
 - Reviews report correctness gaps and listed scenarios that lack a test — not tests for cases that cannot happen.
-- Bash writes (sed, redirects) bypass the hook — re-verification still reads `git diff` on test files and the command + output, not "all tests pass".
+- Bash writes (sed, redirects) bypass the hook; `test-lock` is what catches them. Re-verification still reads `git diff` on test files and the command + output, not "all tests pass".
 
 ## Is the Test Suite Itself Trustworthy? (High tier)
 
@@ -107,7 +110,8 @@ Check the population before trusting a green run: a filter that matches nothing 
 
 ## Troubleshooting Test Failures
 
-1. Use **tdd-guide** agent
-2. Check test isolation (shared DB state, ordering, time zone, machine load)
-3. Check whether a double is hiding the real behaviour — prefer the real dependency
-4. Fix implementation, not tests (unless tests are wrong)
+1. Keep the debug record in `sa/bug-analysis.md` using the section names fixed in dispatch-round §0 (`症狀`, `重現指令`, `目前假設`, `已排除假設`, `證據`, …). A circuit-breaker A report (DR §2) attaches `已排除假設` (Dex 2026-12-01).
+2. Multi-component systems: log what goes in and out at every boundary, run once, see which layer breaks; then compare item by item against a working example of the same kind.
+3. Check test isolation (shared DB state, ordering, time zone, machine load)
+4. Check whether a double is hiding the real behaviour — prefer the real dependency
+5. Fix implementation, not tests (unless tests are wrong)

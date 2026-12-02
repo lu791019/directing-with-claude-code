@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+"""只實作輪期間把測試檔設成唯讀，解鎖時核對測試檔有沒有被改、新增或刪除。
+
+  test-lock lock      派實作代理前：測試檔去掉寫入權限，記下清單與雜湊；測試設定檔只記雜湊不鎖權限
+  test-lock unlock [seal]   複驗時：還原權限；有測試檔被動過 → 列出並 exit 3；seal 不符 → exit 3；
+                      只有測試設定檔（pytest.ini、package.json 等）被動過 → 解鎖、列出 CONFIG 行並 exit 4
+                      （package.json 只比對 scripts、jest、vitest、mocha、ava、nyc、c8、type；symlink 連目標內容一起比對）
+  test-lock unlock --force  沒有狀態檔或狀態檔壞掉時，把測試檔加回寫入權限
+  test-lock status    0＝沒鎖，3＝鎖著
+  test-lock classify <絕對路徑>   0＝測試檔，10＝不是（hook 用；其他值都是工具本身出錯）
+
+exit 4＝測試檔沒問題但設定檔變了；exit 2＝狀態不對（沒有測試檔可鎖、重複鎖、沒鎖就解、狀態檔壞、算不出雜湊）；64＝不在 git repo。
+測試檔的判定只在這支程式裡。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import stat
+import tempfile
+import subprocess
+import sys
+from pathlib import Path
+
+TEST_DIRS = ("tests", "test", "__tests__", "e2e")
+DOC_SUFFIXES = (".md", ".txt", ".html")
+STATE_FILE = "test-lock.json"
+CONFIG_NAMES = ("pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "tox.ini", "setup.cfg", "pyproject.toml", "conftest.py", "package.json")
+CONFIG_PREFIXES = ("jest.config.", "vitest.config.", "vite.config.", "vitest.workspace.", "playwright.config.", "karma.conf.", ".mocharc")
+CONFIG_SUFFIXES = (".runsettings",)
+NOT_TEST = 10
+CONFIG_CHANGED = 4
+PACKAGE_KEYS = ("scripts", "jest", "vitest", "mocha", "ava", "nyc", "c8", "type")
+FORMAT = 2
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+
+def split_dir(name: str) -> tuple[str, ...]:
+    return tuple(p for p in name.split("/") if p)
+
+
+def name_is_test(name: str) -> bool:
+    return (
+        (name.startswith("test_") and name.endswith(".py"))
+        or name.endswith(("_test.py", "_test.go", "_test_skeleton.py", ".feature"))
+        or name == "conftest.py"
+        or ".test." in name
+        or ".spec." in name
+        or "_spec." in name
+    )
+
+
+def case_dirs(root: Path | None) -> tuple[tuple[str, ...], ...]:
+    names = ["ai", "ai_docs"]
+    if root is not None:
+        try:
+            configured = json.loads((root / ".claude" / "project.json").read_text())["paths"]["caseRoot"]
+            names.append(configured)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+    return tuple(split_dir(n) for n in names if isinstance(n, str) and split_dir(n))
+
+
+def in_case_folder(dirs: list[str], cases: tuple[tuple[str, ...], ...], anywhere: bool) -> bool:
+    for case in cases:
+        need = list(case) + ["spec"]
+        starts = range(len(dirs) - len(need) + 1) if anywhere else range(min(1, len(dirs) - len(need) + 1))
+        if any(dirs[i:i + len(need)] == need for i in starts):
+            return True
+    return False
+
+
+def is_test(rel: str, cases: tuple[tuple[str, ...], ...], anywhere: bool = False) -> bool:
+    parts = rel.split("/")
+    name = parts[-1]
+    if name_is_test(name):
+        return True
+    dirs = parts[:-1]
+    if in_case_folder(dirs, cases, anywhere):
+        return False
+    if any(d in TEST_DIRS for d in dirs):
+        return True
+    return "spec" in dirs and not name.endswith(DOC_SUFFIXES)
+
+
+def test_files(root: Path, cases: tuple[tuple[str, ...], ...] | None = None) -> list[str]:
+    listed = git("-C", str(root), "ls-files", "-co", "--exclude-standard", "-z").split("\0")
+    ignored = git("-C", str(root), "ls-files", "-oi", "--exclude-standard", "--directory", "-z").split("\0")
+    cases = case_dirs(root) if cases is None else cases
+    found = {f for f in listed if f and exists(root / f) and is_test(f, cases)}
+    found |= {f for f in ignored if f and not f.endswith("/") and exists(root / f) and name_is_test(f.split("/")[-1])}
+    return sorted(found)
+
+
+def name_is_config(name: str) -> bool:
+    name = name.lower()
+    return name in CONFIG_NAMES or name.startswith(CONFIG_PREFIXES) or name.endswith(CONFIG_SUFFIXES)
+
+
+def config_files(root: Path, cases: tuple[tuple[str, ...], ...] | None = None) -> list[str]:
+    listed = git("-C", str(root), "ls-files", "-co", "--exclude-standard", "-z").split("\0")
+    ignored = git("-C", str(root), "ls-files", "-oi", "--exclude-standard", "--directory", "-z").split("\0")
+    cases = case_dirs(root) if cases is None else cases
+
+    def wanted(f: str) -> bool:
+        return bool(f) and not f.endswith("/") and exists(root / f) and name_is_config(f.split("/")[-1]) \
+            and "node_modules" not in f.split("/")[:-1]
+
+    found = {f for f in listed if wanted(f) and not is_test(f, cases)}
+    found |= {f for f in ignored if wanted(f) and not name_is_test(f.split("/")[-1])}
+    return sorted(found)
+
+
+def exists(path: Path) -> bool:
+    return path.is_symlink() or path.is_file()
+
+
+def classify(raw: str) -> int:
+    abs_path = os.path.join(os.path.realpath(os.path.dirname(raw)), os.path.basename(raw))
+    probe = os.path.dirname(abs_path)
+    while probe and not os.path.isdir(probe):
+        probe = os.path.dirname(probe)
+    root = None
+    if probe:
+        try:
+            out = git("-C", probe, "rev-parse", "--show-toplevel").strip()
+            root = Path(os.path.realpath(out))
+        except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+            root = None
+    if root is not None:
+        rel = os.path.relpath(abs_path, root)
+        if not rel.startswith(".."):
+            return 0 if is_test(rel.replace(os.sep, "/"), case_dirs(root)) else NOT_TEST
+    return 0 if is_test(abs_path.lstrip("/"), case_dirs(None), anywhere=True) else NOT_TEST
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def seal_of(record: dict) -> str:
+    return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def target_state(path: Path) -> str:
+    if path.is_file():
+        return "file"
+    return "dir" if path.is_dir() else "missing"
+
+
+def entry_of(path: Path) -> dict:
+    if path.is_symlink():
+        entry = {"link": os.readlink(path), "target": target_state(path)}
+        if path.is_file():
+            entry["sha256"] = digest(path)
+        return entry
+    return {"mode": stat.S_IMODE(path.stat().st_mode), "sha256": digest(path)}
+
+
+def lock(root: Path, state: Path) -> int:
+    if state.exists():
+        print("test-lock：已經鎖著，先 unlock", file=sys.stderr)
+        return 2
+    files = test_files(root)
+    if not files:
+        print("test-lock：找不到任何測試檔可鎖", file=sys.stderr)
+        return 2
+    record = {}
+    for rel in files:
+        try:
+            record[rel] = entry_of(root / rel)
+        except OSError as err:
+            print(f"test-lock：算不出 {rel} 的雜湊（{err.strerror}），沒有改任何東西", file=sys.stderr)
+            return 2
+    configs = {}
+    for rel in config_files(root):
+        try:
+            configs[rel] = config_entry(root / rel)
+        except OSError as err:
+            print(f"test-lock：算不出 {rel} 的雜湊（{err.strerror}），沒有改任何東西", file=sys.stderr)
+            return 2
+    document = {"version": FORMAT, "cases": [list(c) for c in case_dirs(root)], "files": record, "configs": configs}
+    fd, tmp = tempfile.mkstemp(dir=state.parent, prefix=".test-lock-")
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(document, ensure_ascii=False, indent=1))
+    os.replace(tmp, state)
+    for rel, info in record.items():
+        if "mode" in info:
+            (root / rel).chmod(info["mode"] & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+    print(f"TEST-LOCK: LOCKED {len(files)} 個測試檔")
+    print(f"TEST-LOCK: WATCH {len(configs)} 個設定檔")
+    print(f"seal={seal_of(document)}")
+    return 0
+
+
+def restore_writable(root: Path) -> int:
+    count = 0
+    for rel in test_files(root):
+        path = root / rel
+        if not path.is_symlink():
+            path.chmod(stat.S_IMODE(path.stat().st_mode) | stat.S_IWUSR)
+            count += 1
+    return count
+
+
+def valid_files(files: object) -> bool:
+    return isinstance(files, dict) and all(
+        isinstance(v, dict) and (isinstance(v.get("link"), str) or (isinstance(v.get("mode"), int) and isinstance(v.get("sha256"), str)))
+        for v in files.values()
+    )
+
+
+def package_scope_digest(path: Path) -> str | None:
+    """package.json 只取會影響測試怎麼跑的頂層鍵；解析不了回 None。"""
+    try:
+        data = json.loads(path.read_text())
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    picked = {k: data[k] for k in PACKAGE_KEYS if k in data}
+    return hashlib.sha256(json.dumps(picked, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def content_entry(path: Path) -> dict:
+    if path.name.lower() == "package.json":
+        scoped = package_scope_digest(path)
+        if scoped is not None:
+            return {"sha256": scoped, "scope": "keys"}
+    return {"sha256": digest(path)}
+
+
+def config_entry(path: Path) -> dict:
+    if path.is_symlink():
+        entry = {"link": os.readlink(path), "target": target_state(path)}
+        if path.is_file():
+            entry.update(content_entry(path))
+        return entry
+    return content_entry(path)
+
+
+def valid_config_entry(value: object) -> bool:
+    if isinstance(value, str):
+        return True
+    return isinstance(value, dict) and (isinstance(value.get("link"), str) or isinstance(value.get("sha256"), str))
+
+
+def valid_configs(configs: object) -> bool:
+    return isinstance(configs, dict) and all(isinstance(k, str) and valid_config_entry(v) for k, v in configs.items())
+
+
+def load_record(state: Path) -> tuple[dict, dict, tuple[tuple[str, ...], ...] | None, dict | None] | None:
+    """(整份紀錄, 檔案項目, 鎖定當時的案子資料夾, 設定檔雜湊)；舊格式的案子資料夾與設定檔為 None，壞掉回 None。"""
+    try:
+        document = json.loads(state.read_text())
+    except (OSError, ValueError):
+        return None
+    if isinstance(document, dict) and document.get("version") == FORMAT:
+        cases = document.get("cases")
+        if not valid_files(document.get("files")) or not isinstance(cases, list):
+            return None
+        if not all(isinstance(c, list) and c and all(isinstance(x, str) for x in c) for c in cases):
+            return None
+        configs = document.get("configs")
+        if configs is not None and not valid_configs(configs):
+            return None
+        return document, document["files"], tuple(tuple(c) for c in cases), configs
+    return (document, document, None, None) if valid_files(document) else None
+
+
+def config_differs(path: Path, old: dict) -> bool:
+    now = config_entry(path)
+    if old.get("scope") == "keys" and now.get("scope") != "keys":
+        return True
+    if old.get("scope") != "keys" and now.get("scope") == "keys":
+        now = {**now, "sha256": digest(path)}
+    if "link" in old or "link" in now:
+        if old.get("link") != now.get("link"):
+            return True
+        if "target" in old and old["target"] != now.get("target"):
+            return True
+        return "sha256" in old and old["sha256"] != now.get("sha256")
+    return old.get("sha256") != now.get("sha256")
+
+
+def config_changes(root: Path, cases: tuple[tuple[str, ...], ...] | None, recorded: dict | None) -> list[str]:
+    if recorded is None:
+        return []
+    changes = []
+    for rel, old in recorded.items():
+        path = root / rel
+        old = {"sha256": old} if isinstance(old, str) else old
+        try:
+            if not exists(path):
+                changes.append(f"CONFIG 刪除 {rel}")
+            elif config_differs(path, old):
+                changes.append(f"CONFIG 變更 {rel}")
+        except OSError:
+            changes.append(f"CONFIG 變更 {rel}")
+    current = config_files(root, cases)
+    return changes + [f"CONFIG 新增 {rel}" for rel in current if rel not in recorded]
+
+
+def unlock(root: Path, state: Path, args: list[str]) -> int:
+    force = "--force" in args
+    seals = [a for a in args if a != "--force"]
+    if force:
+        count = restore_writable(root)
+        state.unlink(missing_ok=True)
+        print(f"TEST-LOCK: FORCED {count} 個測試檔已恢復寫入權限，未核對內容")
+        return 0
+    if not state.exists():
+        print("test-lock：沒有鎖定紀錄", file=sys.stderr)
+        return 2
+    loaded = load_record(state)
+    if loaded is None:
+        print("test-lock：鎖定紀錄壞了，用 unlock --force 恢復權限（未核對內容）", file=sys.stderr)
+        return 2
+    document, record, cases, configs = loaded
+    if seals and seals[0] != seal_of(document):
+        print("TEST-LOCK: CHANGED 封條不符：鎖定紀錄在鎖定期間被改過，沒有解鎖")
+        return 3
+    problems = []
+    for rel, info in record.items():
+        path = root / rel
+        if not exists(path):
+            problems.append(f"刪除 {rel}")
+            continue
+        try:
+            if "link" in info:
+                if not path.is_symlink() or os.readlink(path) != info["link"]:
+                    problems.append(f"修改 {rel}")
+                elif "target" in info and target_state(path) != info["target"]:
+                    problems.append(f"修改 {rel}")
+                elif "sha256" in info and (not path.is_file() or digest(path) != info["sha256"]):
+                    problems.append(f"修改 {rel}")
+                continue
+            if path.is_symlink() or digest(path) != info["sha256"]:
+                problems.append(f"修改 {rel}")
+            if not path.is_symlink():
+                path.chmod(info["mode"])
+        except OSError:
+            problems.append(f"修改 {rel}")
+    problems += [f"新增 {rel}" for rel in test_files(root, cases) if rel not in record]
+    drift = [f"TEST-LOCK: {line}" for line in config_changes(root, cases, configs)]
+    lines = [] if seals else ["TEST-LOCK: 未核對封條"]
+    if problems:
+        lines += [f"TEST-LOCK: CHANGED {len(problems)} 個測試檔在鎖定期間被動過", *problems, *drift]
+        code = 3
+    else:
+        lines += [f"TEST-LOCK: OK {len(record)} 個測試檔沒有變動，已解鎖", *drift]
+        code = CONFIG_CHANGED if drift else 0
+    print("\n".join(lines))
+    sys.stdout.flush()
+    state.unlink()
+    return code
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else ""
+    shape_ok = (
+        (cmd in ("lock", "status") and len(argv) == 2)
+        or (cmd == "unlock" and 2 <= len(argv) <= 3)
+        or (cmd == "classify" and len(argv) == 3)
+    )
+    if not shape_ok:
+        print(__doc__.strip(), file=sys.stderr)
+        return 64
+    if cmd == "classify":
+        return classify(argv[2])
+    try:
+        root = Path(git("rev-parse", "--show-toplevel").strip())
+        state = Path(git("rev-parse", "--absolute-git-dir").strip()) / STATE_FILE
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        print("test-lock：這裡不是 git repo", file=sys.stderr)
+        return 64
+    if argv[1] == "lock":
+        return lock(root, state)
+    if argv[1] == "unlock":
+        return unlock(root, state, argv[2:])
+    locked = state.exists()
+    print("TEST-LOCK: LOCKED" if locked else "TEST-LOCK: UNLOCKED")
+    return 3 if locked else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
