@@ -73,8 +73,11 @@ description: 主線編排、子代理執行的多輪開發流程。用於需要�
   1. 需求：第一行寫路線、是否高風險、牽涉的外部系統與理由，再貼原文＋驗收條件（Given/When/Then，至少一條邊界）。
   2. 盤查：寫成同資料夾 `sa/bug-analysis.md`，小節 `症狀`（寫完不改）、`重現指令`、`目前假設`（覆寫：假設、怎麼驗、預期、下一步）、`已排除假設`（只增，每條附推翻它的證據）、`證據`（只增）、`原因`（檔案與行號）、`影響範圍`、`同類位置`（全列並附搜尋指令）、`修法`（含測試設計：鎖哪些行為、哪幾條會紅）（除錯小節 Dex 2026-12-01 定），結尾寫「待決事項：無」或逐題附建議。
   3. 測試紀錄：紅燈輸出摘要、轉綠輸出摘要、審查結論與處置。
+- 輕案高風險（照 testing.md Risk Tiers，`risk-paths` 命中一律算）：盤查後先派對抗代理（全新子代理，不 fork）挑盤查的錯，寫 `sa/adversarial-review.md`（含一行 `對抗結論：`，每條問題標已修正／已查證／已拍板／已轉單，或寫無問題），再派實作。
 - 紅燈一律由測試代理寫，主線不寫（Dex 2026-11-29 定）。例外要在輕案檔加一行 `主對話直接改：理由（使用者 MM-DD 同意）`。
 - 派實作代理時 prompt 寫案子路徑。
+
+**UX 方法參考（Dex 2026-12-02 定）**：`ux-santoryu`（UX 三刀流：用戶、商業、數據三條線的框架與方法；第三方 skill，本 repo 沒有收錄）是知識庫，不是關卡。發想、產品關卡、質詢、寫計畫時需要方法來支撐判斷就查它：選用戶研究方法、MVP 與需求取捨、留存與首次體驗的設計原理、用數據說明值不值得做。決定該不該開工仍用 `product-design-harness`，拍板細節用 `grill-me`，畫或改畫面用 `impeccable`。
 
 **角色鏈（PM／SA／PG／QA，Dex 2026-12-02 定）**：團隊案和個人案都用。角色鏈決定「每個階段由誰做、用哪個 skill」，不是另一條流程——分大小、紅燈先於實作、測試鎖、主線複驗、獨立審查照本檔不變。角色檔與 skill 在本 repo 的 `four-agent-flow/`。
 
@@ -187,7 +190,7 @@ TESTS=locked   ← 只有修正輪／只實作輪才寫這行（不寫新測試�
 只實作輪的「紀律」改成「不新增、不修改測試，只改實作讓既有紅燈轉綠；測試與需求矛盾時停下來說明，不得繞過」（這一句能大幅壓低代理繞過測試的情況）；熔斷 A、B 照用，
 這種輪紅燈已入庫，熔斷 A 從第一次跑測試就開始算。
 
-**測試檔唯讀（Dex 2026-12-02 定）**：hook 只攔得到 Write／Edit，代理用 shell 寫檔它看不到（試跑時代理寫檔幾乎全走 shell，hook 一筆都沒記到）。所以派只實作輪或修正輪**之前**主線在**代理要工作的那個 worktree 裡**跑 `test-lock lock`（測試檔去掉寫入權限並記下雜湊；鎖定紀錄每個 worktree 各一份；工具在本 repo `rules/bin/test-lock`），把它印出的 `seal=<值>` 留在主線、不寫進派工單。代理交件後複驗第 8 項先跑 `test-lock unlock <seal>`：exit 3＝鎖定期間有測試檔被改、新增或刪除（列出檔名），或鎖定紀錄本身被改過（封條不符，不解鎖），退回。exit 4＝測試檔沒問題、已解鎖，但測試設定檔（`pytest.ini`、`pyproject.toml`、`conftest.py`、`package.json`、jest／vitest／playwright 設定等，lock 時只記雜湊不設唯讀）有變更、新增或刪除，逐筆列成 `CONFIG` 行——主線讀每一筆的 diff，裁決是實作需要（寫進 ledger）還是讓測試少跑或轉綠（退回）。lock 中斷或紀錄壞掉用 `test-lock unlock --force` 還原權限，這時要自己看 `git diff` 測試檔。「中等・單檔」由同一個代理寫測試與實作，不鎖，改成主線拿測試檔 diff 逐條對核准的測試清單。
+**測試檔唯讀（Dex 2026-12-02 定）**：hook 只攔得到 Write／Edit，代理用 shell 寫檔它看不到（試跑時代理寫檔幾乎全走 shell，hook 一筆都沒記到）。所以派只實作輪或修正輪**之前**主線在**代理要工作的那個 worktree 裡**跑 `test-lock lock`（測試檔去掉寫入權限並記下雜湊；鎖定紀錄每個 worktree 各一份；工具在本 repo `rules/bin/test-lock`），把它印出的 `seal=<值>` 留在主線、不寫進派工單。代理交件後複驗第 8 項先跑 `test-lock unlock <seal>`：exit 3＝鎖定期間有測試檔被改、新增或刪除（列出檔名），或鎖定紀錄本身被改過（封條不符，不解鎖），退回。exit 4＝測試檔沒問題、已解鎖，但測試設定檔（`pytest.ini`、`pyproject.toml`、`conftest.py`、`package.json`、jest／vitest／playwright 設定等，lock 時只記雜湊不設唯讀；`package.json` 只比對 scripts、jest／vitest／mocha 等設定與 devDependencies、overrides 這類會影響測試怎麼跑的欄位）有變更、新增或刪除，逐筆列成 `CONFIG` 行（子模組的 HEAD 或工作樹變了列成 `SUBMODULE` 行，同樣 exit 4）——主線讀每一筆的 diff，裁決是實作需要（寫進 ledger）還是讓測試少跑或轉綠（退回）。lock 中斷或紀錄壞掉用 `test-lock unlock --force` 還原權限，這時要自己看 `git diff` 測試檔。「中等・單檔」由同一個代理寫測試與實作，不鎖，改成主線拿測試檔 diff 逐條對核准的測試清單。
 
 **`TESTS=locked` 是機制，不是叮嚀。** 寫程式的代理最便宜的轉綠方式是把斷言改鬆，
 派工單寫「不要改測試」擋不住。標了這行，`~/.claude/hooks/test-edit-guard.sh` 會在
@@ -368,7 +371,7 @@ echo DONE
 17. 接線檢查                # `stub-scan --base <分支> [--plan implementation_plan.md]`：exit 3＝列出空殼、沒被引用的新檔、計畫列了卻不存在的檔，每筆裁決（真空殼→修正輪；刻意的→一行理由，或在該行寫 `stub-scan: ok <理由>`）；exit 2＝錯誤。新檔過三層：存在／有實質內容／有被引用（Dex 2026-12-01 定）；步驟與 grep 樣式見
                            # code-review.md「Wiring Check」，工具沒涵蓋的（寫死回傳值、沒用到的查詢結果）照該節人工看
 18. test-timing check       # 本輪開始時記下時間（`date -Iseconds`），結尾跑 `test-timing check --layer <層> --since <本輪開始時間>`，一次只查一層，本輪跑過的每一層各查一次；
-                           # exit 3＝有組 SLOW，停下跑 test-runtime-review；exit 2＝本輪沒有任何包起來跑的紀錄；exit 64＝用法錯誤；平行輪各代理用不同的 `--suite`（紀錄跨 worktree 共用，同名會互相蓋掉）
+                           # exit 3＝有組 SLOW，停下跑 test-runtime-review；exit 2＝本輪沒有任何包起來跑的紀錄；exit 64＝用法錯誤；`check` 預設只看目前這個 worktree 的紀錄（要看全部加 `--all-worktrees`），平行輪各代理在自己的 worktree 跑就不會互相干擾
 ```
 
 **測試耗時觸發（通用，Dex 2026-12-01 定）**：L1、L2 一律用 `test-timing run --layer L1|L2 [--suite <名>] -- <指令>` 跑（L0 不用包；歷史用 `test-timing show` 看）；

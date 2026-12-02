@@ -678,7 +678,6 @@ def test_symlinks_to_directories_or_nowhere_lock_and_unlock_cleanly(repo: Path):
     result = run(repo, "lock")
     assert result.returncode == 0, out(result)
     assert "WATCH 2 個設定檔" in result.stdout
-    (repo / "somedir" / "new.txt").write_text("x")
     result = run(repo, "unlock")
     assert result.returncode == 0, out(result)
 
@@ -885,3 +884,506 @@ def test_state_file_survives_when_the_result_cannot_be_printed(repo: Path):
     retry = run(repo, "unlock")
     assert retry.returncode == 4, out(retry)
     assert "CONFIG 變更 pytest.ini" in retry.stdout
+
+
+# F 判定邊角：規格資料檔、目錄大小寫
+@pytest.mark.parametrize("rel", [
+    "api/spec/openapi.yaml", "api/spec/openapi.yml", "spec/notes.md", "spec/n.txt", "spec/index.html",
+    "Spec/openapi.YAML", "spec/OpenAPI.json", "specs/swagger.yaml", "specs/asyncapi.xml",
+    "docs/specs/pet.swagger.json", "docs/specs/pet.openapi.yml", "specs/pet.openapi.json", "specs/pet.swagger.yaml",
+    "spec/README.MD", "spec/openapi.v2.yaml",
+])
+def test_spec_dir_documents_and_api_specs_are_not_tests(tmp_path: Path, rel: str):
+    root = git_init(tmp_path / "repo")
+    assert classify(root / rel, tmp_path) == 10
+
+
+@pytest.mark.parametrize("rel", [
+    "spec/models/user_spec.rb", "specs/foo.spec.ts", "spec/login.feature", "spec/support/helpers.rb",
+    "specs/support/helpers.py", "spec/support/jasmine.json", "spec/fixtures/users.yml", "spec/cassettes/a.yml",
+    "specs/schema.json", "spec/feed.xml", "spec/data.csv", "spec/cfg.toml", "spec/openapi_helper.py", "tests/fixtures/data.json", "test/data.yaml", "e2e/cases.csv", "__tests__/snap.md",
+])
+def test_spec_dir_code_and_test_dir_fixtures_stay_tests(tmp_path: Path, rel: str):
+    root = git_init(tmp_path / "repo")
+    assert classify(root / rel, tmp_path) == 0
+
+
+@pytest.mark.parametrize("rel", ["Tests/helpers.py", "TEST/helpers.py", "Spec/support/h.rb", "E2E/run.ts", "__Tests__/a.js", "src/Tests/x.py"])
+def test_test_directory_names_are_matched_case_insensitively(tmp_path: Path, rel: str):
+    root = git_init(tmp_path / "repo")
+    assert classify(root / rel, tmp_path) == 0
+
+
+# G 被 ignore 的測試目錄程式檔、跑測試就會變的檔
+def test_individually_ignored_code_file_in_a_test_dir_is_locked(repo: Path):
+    exclude(repo, "tests/helper.py", "tests/data.json")
+    (repo / "tests" / "helper.py").write_text("x = 1\n")
+    (repo / "tests" / "data.json").write_text("{}\n")
+    result = run(repo, "lock")
+    assert "LOCKED 3 個測試檔" in result.stdout, out(result)
+    assert not writable(repo / "tests" / "helper.py")
+    assert writable(repo / "tests" / "data.json")
+    exclude(repo, "tests/helper2.py")
+    (repo / "tests" / "helper2.py").write_text("y = 2\n")
+    result = run(repo, "unlock")
+    assert result.returncode == 3, out(result)
+    assert "新增 tests/helper2.py" in result.stdout
+
+
+@pytest.mark.parametrize("ext", [".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".rb", ".go", ".java", ".kt", ".cs", ".php", ".rs", ".swift", ".sh"])
+def test_every_listed_code_extension_is_locked_when_ignored_in_a_test_dir(repo: Path, ext: str):
+    exclude(repo, f"tests/helper{ext}")
+    (repo / "tests" / f"helper{ext}").write_text("x\n")
+    result = run(repo, "lock")
+    assert "LOCKED 3 個測試檔" in result.stdout, out(result)
+
+
+def test_files_that_change_when_tests_run_are_never_locked(repo: Path):
+    cache = repo / "tests" / "__pycache__"
+    cache.mkdir()
+    (cache / "old.pyc").write_bytes(b"\0")
+    (cache / "keep.txt").write_text("generated\n")
+    (repo / "tests" / "stray.pyc").write_bytes(b"\0")
+    (repo / "tests" / ".pytest_cache").mkdir()
+    (repo / "tests" / ".pytest_cache" / "README.md").write_text("x\n")
+    (repo / "tests" / "node_modules").mkdir()
+    (repo / "tests" / "node_modules" / "dep.test.js").write_text("// dep\n")
+    result = run(repo, "lock")
+    assert "LOCKED 2 個測試檔" in result.stdout, out(result)
+    assert writable(cache / "old.pyc")
+    (cache / "new.pyc").write_bytes(b"\1")
+    (cache / "old.pyc").write_bytes(b"\2")
+    (cache / "note.txt").write_text("generated\n")
+    (repo / "tests" / ".pytest_cache" / "v.txt").write_text("y\n")
+    result = run(repo, "unlock")
+    assert result.returncode == 0, out(result)
+
+
+# H 子模組
+GIT_ID = ["-c", "user.email=t@example.com", "-c", "user.name=t"]
+
+
+def add_submodule(repo: Path, name: str = "libs/sub") -> Path:
+    origin = repo.parent / f"{repo.name}-origin"
+    origin.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=origin, check=True)
+    (origin / "tests").mkdir()
+    (origin / "tests" / "test_s.py").write_text("def test_s(): pass\n")
+    subprocess.run(["git", *GIT_ID, "add", "."], cwd=origin, check=True)
+    subprocess.run(["git", *GIT_ID, "commit", "-q", "-m", "i"], cwd=origin, check=True)
+    subprocess.run(["git", "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(origin), name], cwd=repo, check=True, capture_output=True)
+    return repo / name
+
+
+def test_lock_without_submodules_prints_no_submodule_line(repo: Path):
+    assert "SUBMODULE" not in run(repo, "lock").stdout
+
+
+def test_lock_records_submodules_and_does_not_chmod_inside_them(repo: Path):
+    sub = add_submodule(repo)
+    result = run(repo, "lock")
+    assert result.returncode == 0, out(result)
+    assert "SUBMODULE 1 個子模組" in result.stdout
+    assert writable(sub / "tests" / "test_s.py")
+    result = run(repo, "unlock")
+    assert result.returncode == 0, out(result)
+    assert "SUBMODULE" not in result.stdout
+
+
+def test_submodule_new_commit_or_dirty_tree_while_locked_is_reported_with_exit_4(repo: Path):
+    sub = add_submodule(repo)
+    run(repo, "lock")
+    (sub / "tests" / "test_s.py").write_text("def test_s(): assert 1\n")
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert "SUBMODULE 變更 libs/sub" in result.stdout
+    assert not state_path(repo).exists()
+    run(repo, "lock")
+    subprocess.run(["git", *GIT_ID, "commit", "-qam", "c"], cwd=sub, check=True)
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert "SUBMODULE 變更 libs/sub" in result.stdout
+
+
+def test_submodule_change_is_listed_together_with_test_file_problems(repo: Path):
+    sub = add_submodule(repo)
+    run(repo, "lock")
+    (sub / "new.txt").write_text("x\n")
+    target = repo / "tests" / "test_app.py"
+    target.chmod(0o644)
+    target.write_text("changed\n")
+    result = run(repo, "unlock")
+    assert result.returncode == 3, out(result)
+    assert "SUBMODULE 變更 libs/sub" in result.stdout
+
+
+def test_submodule_record_is_covered_by_the_seal(repo: Path):
+    sub = add_submodule(repo)
+    seal = seal_of(run(repo, "lock"))
+    state = state_path(repo)
+    document = json.loads(state.read_text())
+    document["submodules"]["libs/sub"]["head"] = "0" * 40
+    state.write_text(json.dumps(document))
+    result = run(repo, "unlock", seal)
+    assert result.returncode == 3, out(result)
+    assert "封條" in out(result)
+
+
+def test_state_without_submodule_record_unlocks_even_if_a_submodule_changed(repo: Path):
+    sub = add_submodule(repo)
+    run(repo, "lock")
+    state = state_path(repo)
+    document = json.loads(state.read_text())
+    document.pop("submodules", None)
+    state.write_text(json.dumps(document))
+    (sub / "new.txt").write_text("x\n")
+    result = run(repo, "unlock")
+    assert result.returncode == 0, out(result)
+
+
+# I 指向目錄的 symlink：記目錄內容
+def dir_links(repo: Path) -> Path:
+    data = repo / "somedir"
+    (data / "sub").mkdir(parents=True)
+    (data / "a.txt").write_text("a")
+    (data / "sub" / "b.txt").write_text("b")
+    os.symlink("../somedir", repo / "tests" / "dirlink")
+    os.symlink("somedir", repo / "tox.ini")
+    return data
+
+
+@pytest.mark.parametrize("mutate", ["edit", "add", "delete", "nested_edit"])
+def test_content_change_under_a_linked_directory_is_reported(repo: Path, mutate: str):
+    data = dir_links(repo)
+    run(repo, "lock")
+    if mutate == "edit":
+        (data / "a.txt").write_text("changed")
+    elif mutate == "add":
+        (data / "new.txt").write_text("x")
+    elif mutate == "delete":
+        (data / "a.txt").unlink()
+    else:
+        (data / "sub" / "b.txt").write_text("changed")
+    result = run(repo, "unlock")
+    assert result.returncode == 3, out(result)
+    assert "tests/dirlink" in result.stdout
+    assert "CONFIG 變更 tox.ini" in result.stdout
+
+
+def test_config_only_linked_directory_change_exits_4(repo: Path):
+    data = repo / "somedir"
+    data.mkdir()
+    (data / "a.txt").write_text("a")
+    os.symlink("somedir", repo / "tox.ini")
+    run(repo, "lock")
+    (data / "a.txt").write_text("b")
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert "CONFIG 變更 tox.ini" in result.stdout
+
+
+def test_linked_directory_that_is_too_large_is_skipped_with_a_notice(repo: Path):
+    data = repo / "big"
+    data.mkdir()
+    for i in range(2001):
+        (data / f"f{i}.txt").write_text("x")
+    os.symlink("../big", repo / "tests" / "biglink")
+    result = run(repo, "lock")
+    assert result.returncode == 0, out(result)
+    assert "TEST-LOCK: SKIP tests/biglink 連結目錄太大，內容不在監看範圍" in result.stdout
+    (data / "f0.txt").write_text("changed")
+    result = run(repo, "unlock")
+    assert result.returncode == 0, out(result)
+
+
+def test_linked_directory_of_exactly_the_limit_is_watched(repo: Path):
+    data = repo / "edge"
+    data.mkdir()
+    for i in range(2000):
+        (data / f"f{i}.txt").write_text("x")
+    os.symlink("../edge", repo / "tests" / "edgelink")
+    result = run(repo, "lock")
+    assert "SKIP" not in result.stdout
+    (data / "f0.txt").write_text("changed")
+    assert run(repo, "unlock").returncode == 3
+
+
+def test_link_records_without_tree_do_not_report_directory_content_changes(repo: Path):
+    data = dir_links(repo)
+    run(repo, "lock")
+    state = state_path(repo)
+    document = json.loads(state.read_text())
+    for group in ("files", "configs"):
+        for entry in document[group].values():
+            if isinstance(entry, dict):
+                entry.pop("tree", None)
+    state.write_text(json.dumps(document))
+    (data / "a.txt").write_text("changed")
+    result = run(repo, "unlock")
+    assert result.returncode == 0, out(result)
+
+
+def test_symlink_inside_a_linked_directory_is_part_of_the_record(repo: Path):
+    data = dir_links(repo)
+    os.symlink("a.txt", data / "alias")
+    run(repo, "lock")
+    (data / "alias").unlink()
+    os.symlink("sub/b.txt", data / "alias")
+    assert run(repo, "unlock").returncode == 3
+
+
+# J package.json 範圍鍵擴充與舊紀錄相容
+OLD_KEYS = ["scripts", "jest", "vitest", "mocha", "ava", "nyc", "c8", "type"]
+
+
+def scope_hash(path: Path, keys: list) -> str:
+    data = json.loads(path.read_text())
+    picked = {k: data[k] for k in keys if k in data}
+    return hashlib.sha256(json.dumps(picked, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+@pytest.mark.parametrize("key", ["devDependencies", "overrides", "resolutions"])
+def test_package_json_framework_swapping_keys_are_reported(repo: Path, key: str):
+    write_pkg(repo, version="1", **{key: {"jest": "29"}})
+    run(repo, "lock")
+    write_pkg(repo, version="1", **{key: {"jest": "30"}})
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert "CONFIG 變更 package.json" in result.stdout
+
+
+def test_package_json_record_stores_the_key_list_it_used(repo: Path):
+    write_pkg(repo, version="1")
+    run(repo, "lock")
+    entry = json.loads(state_path(repo).read_text())["configs"]["package.json"]
+    assert entry["keys"] == OLD_KEYS + ["devDependencies", "overrides", "resolutions"]
+
+
+def seed_package_record(repo: Path, keys: list | None) -> None:
+    state = state_path(repo)
+    document = json.loads(state.read_text())
+    entry = {"sha256": scope_hash(repo / "package.json", keys or OLD_KEYS), "scope": "keys"}
+    if keys is not None:
+        entry["keys"] = keys
+    document["configs"]["package.json"] = entry
+    state.write_text(json.dumps(document))
+
+
+def test_package_json_record_without_key_list_uses_the_old_eight_keys(repo: Path):
+    write_pkg(repo, version="1", scripts={"test": "jest"}, devDependencies={"jest": "29"})
+    run(repo, "lock")
+    seed_package_record(repo, None)
+    assert run(repo, "unlock").returncode == 0
+    run(repo, "lock")
+    seed_package_record(repo, None)
+    write_pkg(repo, version="1", scripts={"test": "jest"}, devDependencies={"jest": "30"})
+    assert run(repo, "unlock").returncode == 0
+    run(repo, "lock")
+    seed_package_record(repo, None)
+    write_pkg(repo, version="1", scripts={"test": "mocha"}, devDependencies={"jest": "29"})
+    assert run(repo, "unlock").returncode == 4
+
+
+def test_package_json_record_with_its_own_key_list_is_compared_by_that_list(repo: Path):
+    write_pkg(repo, version="1", scripts={"test": "a"}, jest={"x": 1})
+    run(repo, "lock")
+    seed_package_record(repo, ["scripts"])
+    write_pkg(repo, version="1", scripts={"test": "a"}, jest={"x": 2})
+    assert run(repo, "unlock").returncode == 0
+    run(repo, "lock")
+    seed_package_record(repo, ["scripts"])
+    write_pkg(repo, version="1", scripts={"test": "b"}, jest={"x": 1})
+    assert run(repo, "unlock").returncode == 4
+
+
+def test_ignored_code_file_outside_test_dirs_is_not_locked(repo: Path):
+    exclude(repo, "src/generated.py")
+    (repo / "src" / "generated.py").write_text("x = 1\n")
+    result = run(repo, "lock")
+    assert "LOCKED 2 個測試檔" in result.stdout, out(result)
+    assert writable(repo / "src" / "generated.py")
+
+
+def test_submodule_empty_commit_with_the_same_clean_tree_is_reported(repo: Path):
+    sub = add_submodule(repo)
+    run(repo, "lock")
+    subprocess.run(["git", *GIT_ID, "commit", "-q", "--allow-empty", "-m", "e"], cwd=sub, check=True)
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert "SUBMODULE 變更 libs/sub" in result.stdout
+
+
+def test_retargeting_a_directory_symlink_inside_a_linked_directory_is_reported(repo: Path):
+    data = dir_links(repo)
+    (data / "other").mkdir()
+    os.symlink("sub", data / "dl")
+    run(repo, "lock")
+    (data / "dl").unlink()
+    os.symlink("other", data / "dl")
+    assert run(repo, "unlock").returncode == 3
+
+
+# K 第六輪：規格目錄資料檔、設定檔清單補充、未 init 子模組、特殊檔
+@pytest.mark.parametrize("name", [".rspec", "jasmine.json", "Jasmine.JSON"])
+def test_rspec_and_jasmine_configs_are_watched_at_any_depth(repo: Path, name: str):
+    run(repo, "lock")
+    (repo / "cfg").mkdir()
+    (repo / "cfg" / name).write_text("{}\n")
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert f"CONFIG 新增 cfg/{name}" in result.stdout
+
+
+def test_jasmine_json_in_spec_dir_is_a_locked_test_file_not_a_config(repo: Path):
+    (repo / "spec" / "support").mkdir(parents=True)
+    (repo / "spec" / "support" / "jasmine.json").write_text("{}\n")
+    result = run(repo, "lock")
+    assert "LOCKED 3 個測試檔" in result.stdout, out(result)
+    assert "WATCH 0 個設定檔" in result.stdout
+    assert not writable(repo / "spec" / "support" / "jasmine.json")
+
+
+def deinit(repo: Path, name: str = "libs/sub") -> None:
+    subprocess.run(["git", "submodule", "deinit", "-f", name], cwd=repo, check=True, capture_output=True)
+
+
+def test_uninitialized_submodule_is_skipped_and_parent_changes_do_not_count(repo: Path):
+    add_submodule(repo)
+    deinit(repo)
+    result = run(repo, "lock")
+    assert result.returncode == 0, out(result)
+    assert "TEST-LOCK: SKIP libs/sub 子模組沒有初始化，不在監看範圍" in result.stdout
+    assert "SUBMODULE 1" not in result.stdout
+    assert "libs/sub" not in json.loads(state_path(repo).read_text())["submodules"]
+    (repo / "src" / "app.py").write_text("x = 2\n")
+    (repo / "src" / "new_product.py").write_text("y = 1\n")
+    result = run(repo, "unlock")
+    assert result.returncode == 0, out(result)
+    assert "SUBMODULE" not in result.stdout
+
+
+def test_submodule_initialized_after_lock_is_reported_as_added(repo: Path):
+    add_submodule(repo)
+    deinit(repo)
+    run(repo, "lock")
+    subprocess.run(["git", "-c", "protocol.file.allow=always", "submodule", "update", "--init", "libs/sub"], cwd=repo, check=True, capture_output=True)
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert "SUBMODULE 新增 libs/sub" in result.stdout
+
+
+def test_submodule_deinitialized_after_lock_is_reported_as_changed(repo: Path):
+    add_submodule(repo)
+    run(repo, "lock")
+    deinit(repo)
+    result = run(repo, "unlock")
+    assert result.returncode == 4, out(result)
+    assert "SUBMODULE 變更 libs/sub" in result.stdout
+
+
+def run_limited(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([TOOL, *args], cwd=repo, capture_output=True, text=True, timeout=20)
+
+
+def test_linked_directory_with_a_fifo_does_not_hang_or_fail(repo: Path):
+    data = dir_links(repo)
+    os.mkfifo(data / "pipe")
+    result = run_limited(repo, "lock")
+    assert result.returncode == 0, out(result)
+    result = run_limited(repo, "unlock")
+    assert result.returncode == 0, out(result)
+
+
+def test_linked_directory_with_a_socket_is_recorded_by_name_and_type(repo: Path):
+    import socket
+    data = dir_links(repo)
+    here = os.getcwd()
+    os.chdir(data)
+    try:
+        sock = socket.socket(socket.AF_UNIX)
+        sock.bind("s.sock")
+    finally:
+        os.chdir(here)
+    try:
+        assert run_limited(repo, "lock").returncode == 0
+        (data / "s.sock").unlink()
+        result = run_limited(repo, "unlock")
+        assert result.returncode == 3, out(result)
+    finally:
+        sock.close()
+
+
+def test_linked_directory_with_unreadable_file_or_dir_locks_and_unlocks_cleanly(repo: Path):
+    data = dir_links(repo)
+    secret = data / "secret.txt"
+    secret.write_text("s")
+    secret.chmod(0o000)
+    closed = data / "closed"
+    closed.mkdir()
+    (closed / "x.txt").write_text("x")
+    closed.chmod(0o000)
+    try:
+        result = run_limited(repo, "lock")
+        assert result.returncode == 0, out(result)
+        result = run_limited(repo, "unlock")
+        assert result.returncode == 0, out(result)
+    finally:
+        closed.chmod(0o755)
+        secret.chmod(0o644)
+
+
+@pytest.mark.parametrize("parent", ["Tests", "Test", "spec", "E2E"])
+def test_classify_ignores_test_like_folders_above_the_repo_root(tmp_path: Path, parent: str):
+    here = tmp_path / "cwd"
+    here.mkdir()
+    root = git_init(tmp_path / parent / "repo")
+    assert classify(root / "src" / "app.py", here) == 10
+    assert classify(root / "tests" / "helpers.py", here) == 0
+
+
+def test_uninitialized_submodule_never_falls_back_to_the_parent_repo_state(repo: Path):
+    subprocess.run(["git", *GIT_ID, "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", *GIT_ID, "commit", "-q", "-m", "base"], cwd=repo, check=True)
+    add_submodule(repo)
+    deinit(repo)
+    result = run(repo, "lock")
+    assert "SKIP libs/sub" in result.stdout, out(result)
+    assert json.loads(state_path(repo).read_text())["submodules"] == {}
+    (repo / "src" / "app.py").write_text("x = 2\n")
+    subprocess.run(["git", *GIT_ID, "commit", "-qam", "product"], cwd=repo, check=True)
+    result = run(repo, "unlock")
+    assert result.returncode == 0, out(result)
+
+
+def test_unreadable_directory_inside_a_linked_directory_leaves_a_marker(repo: Path):
+    import shutil
+    data = dir_links(repo)
+    closed = data / "closed"
+    closed.mkdir()
+    (closed / "x.txt").write_text("x")
+    closed.chmod(0o000)
+    try:
+        assert run_limited(repo, "lock").returncode == 0
+    finally:
+        closed.chmod(0o755)
+    shutil.rmtree(closed)
+    assert run_limited(repo, "unlock").returncode == 3
+
+
+def test_special_file_type_change_inside_a_linked_directory_is_reported(repo: Path):
+    import socket
+    data = dir_links(repo)
+    os.mkfifo(data / "x")
+    run_limited(repo, "lock")
+    (data / "x").unlink()
+    here = os.getcwd()
+    os.chdir(data)
+    try:
+        sock = socket.socket(socket.AF_UNIX)
+        sock.bind("x")
+    finally:
+        os.chdir(here)
+    try:
+        assert run_limited(repo, "unlock").returncode == 3
+    finally:
+        sock.close()

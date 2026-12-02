@@ -2,10 +2,13 @@
 """找出哪個測試檔跑完之後留下汙染（多出來的檔案、被改掉的狀態）。
 
   find-polluter --check '<指令>' --run '<含 {} 的測試指令>' [--mode each|bisect]
-                [--reset '<指令>'] [--timeout 秒] [--files-from 檔] [-- 測試檔...]
+                [--reset '<指令>'] [--timeout 秒] [--error-exit 碼,碼…] [--files-from 檔] [-- 測試檔...]
 
 --check   汙染檢查，exit 0＝乾淨，非 0＝已汙染
 --run     測試指令模板，{} 換成一個或多個測試檔（各自 shell 跳脫）
+--error-exit  這些結束碼視為「測試指令沒有真的跑」（同 126／127，印 RUN-ERROR、exit 2）。
+          例：pytest 用 --error-exit 4,5（4＝用法錯、5＝沒收到測試）。126、127 永遠算。
+          沒給時，CLEAN 行會附非 0 結束碼統計；每次 run 都以同一個非 0 碼結束則在 stderr 印 WARN
 --reset   清汙染的指令；bisect 必給，each 給了就在每個檔之前跑，並列出所有汙染者
 exit：0＝乾淨；3＝找到汙染者；2＝錯誤（開跑前已汙染、逾時、reset 無效、檔案不存在、沒有測試檔、找不到單一汙染者）；64＝用法錯
 結論行寫 stdout，進度（RUN i/n）寫 stderr。
@@ -49,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mode", default="each")
     p.add_argument("--reset")
     p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
+    p.add_argument("--error-exit", default="")
     p.add_argument("--files-from")
     p.add_argument("files", nargs="*")
     return p
@@ -118,7 +122,8 @@ def run_files(args, files: list[str]) -> int:
     cmd = args.run.replace("{}", " ".join(shlex.quote(safe_arg(f)) for f in files))
     label = " ".join(files)
     code = sh(cmd, args.timeout, label, to_stderr=True)
-    if code in CANNOT_START:
+    args.stats.append((code, len(files)))
+    if code in CANNOT_START or code in args.error_codes:
         raise Fatal(f"RUN-ERROR {label} 測試指令跑不起來（exit {code}）")
     return code
 
@@ -130,6 +135,24 @@ def reset_clean(args, label: str) -> None:
         raise Fatal(f"RESET-ERROR reset 指令跑不起來（exit {code}）")
     if is_dirty(args, label):
         raise Fatal(f"ERROR reset 無效：reset 後 check 仍是汙染（{label}）")
+
+
+def clean(args, n: int) -> int:
+    bad: dict[int, int] = {}
+    for code, k in args.stats:
+        if code != 0:
+            bad[code] = bad.get(code, 0) + k
+    note = ""
+    if bad:
+        detail = " ".join(f"{c}×{k}" for c, k in bad.items())
+        note = f"（其中 {sum(bad.values())} 個檔的測試指令結束碼非 0：{detail}）"
+    out(f"CLEAN 跑了 {n} 個檔{note}")
+    codes = {c for c, _ in args.stats}
+    if not args.error_codes_given and len(codes) == 1 and 0 not in codes:
+        c = codes.pop()
+        print(f"{TAG} WARN 每個檔的測試指令都以 exit {c} 結束，可能根本沒跑到測試；"
+              f"確認指令，或用 --error-exit {c} 把它當錯誤", file=sys.stderr, flush=True)
+    return 0
 
 
 def mode_each(args, files: list[str]) -> int:
@@ -148,8 +171,7 @@ def mode_each(args, files: list[str]) -> int:
                 break
     if polluters:
         return 3
-    out(f"CLEAN 跑了 {n} 個檔")
-    return 0
+    return clean(args, n)
 
 
 def trial(args, files: list[str], total: int) -> tuple[bool, int]:
@@ -163,8 +185,7 @@ def mode_bisect(args, files: list[str]) -> int:
     total = len(files)
     dirty, code = trial(args, files, total)
     if not dirty:
-        out(f"CLEAN 跑了 {total} 個檔")
-        return 0
+        return clean(args, total)
     cand = files
     while len(cand) > 1:
         mid = len(cand) // 2
@@ -187,6 +208,12 @@ def main(argv: list[str]) -> int:
     args = build_parser().parse_args(argv)
     if args.mode not in ("each", "bisect"):
         raise Usage(f"--mode 只能是 each 或 bisect：{args.mode}")
+    try:
+        args.error_codes = {int(x) for x in args.error_exit.split(",") if x.strip()}
+    except ValueError:
+        raise Usage(f"--error-exit 要是以逗號分隔的整數：{args.error_exit}")
+    args.error_codes_given = bool(args.error_codes)
+    args.stats = []
     if "{}" not in args.run:
         raise Usage("--run 必須含 {}")
     if args.mode == "bisect" and not args.reset:

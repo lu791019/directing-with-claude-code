@@ -319,3 +319,91 @@ def test_files_from_crlf(d):
     r = fp(d, "--check", CHECK, "--run", RUN, "--files-from", "list.txt")
     assert r.returncode == 3, r.stdout + r.stderr
     assert "POLLUTER b.sh" in r.stdout
+
+
+# ---- 第二輪：--error-exit 與非 0 統計 ----
+def test_error_exit_listed_code_is_run_error(d):
+    script(d, "a.sh", "exit 4")
+    script(d, "b.sh")
+    r = fp(d, "--check", CHECK, "--run", RUN, "--error-exit", "3,4", "--", "a.sh", "b.sh")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "FIND-POLLUTER: RUN-ERROR a.sh 測試指令跑不起來（exit 4）" in r.stdout
+    assert "RUN 2/2" not in r.stderr
+
+
+def test_error_exit_unlisted_code_is_still_ordinary(d):
+    script(d, "a.sh", "exit 5")
+    r = fp(d, "--check", CHECK, "--run", RUN, "--error-exit", "4", "--", "a.sh")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_error_exit_applies_in_bisect(d):
+    names = make5(d)
+    r = fp(d, "--check", CHECK, "--run", 'for f in {}; do exit 4; done', "--mode", "bisect",
+           "--reset", RESET, "--error-exit", "4", "--", *names)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "RUN-ERROR" in r.stdout
+
+
+def test_error_exit_invalid_value_is_usage_error(d):
+    script(d, "a.sh")
+    r = fp(d, "--check", CHECK, "--run", RUN, "--error-exit", "4,x", "--", "a.sh")
+    assert r.returncode == 64, r.stdout + r.stderr
+
+
+def test_clean_line_reports_nonzero_run_stats(d):
+    script(d, "a.sh")
+    script(d, "b.sh", "exit 1")
+    script(d, "c.sh", "exit 1")
+    r = fp(d, "--check", CHECK, "--run", RUN, "--", "a.sh", "b.sh", "c.sh")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "FIND-POLLUTER: CLEAN 跑了 3 個檔（其中 2 個檔的測試指令結束碼非 0：1×2）" in r.stdout
+    assert "WARN" not in r.stderr
+
+
+def test_clean_line_without_nonzero_has_no_stats(d):
+    script(d, "a.sh")
+    r = fp(d, "--check", CHECK, "--run", RUN, "--", "a.sh")
+    assert r.stdout.strip() == "FIND-POLLUTER: CLEAN 跑了 1 個檔"
+    assert "WARN" not in r.stderr
+
+
+def test_all_runs_same_nonzero_warns_on_stderr(d):
+    for n in ("a.sh", "b.sh", "c.sh"):
+        script(d, n, "exit 5")
+    r = fp(d, "--check", CHECK, "--run", RUN, "--", "a.sh", "b.sh", "c.sh")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "（其中 3 個檔的測試指令結束碼非 0：5×3）" in r.stdout
+    assert ("FIND-POLLUTER: WARN 每個檔的測試指令都以 exit 5 結束，可能根本沒跑到測試；"
+            "確認指令，或用 --error-exit 5 把它當錯誤") in r.stderr
+    assert "WARN" not in r.stdout
+
+
+def test_all_nonzero_but_different_codes_no_warn(d):
+    script(d, "a.sh", "exit 1")
+    script(d, "b.sh", "exit 5")
+    r = fp(d, "--check", CHECK, "--run", RUN, "--", "a.sh", "b.sh")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "1×1" in r.stdout and "5×1" in r.stdout
+    assert "WARN" not in r.stderr
+
+
+def test_warn_suppressed_when_error_exit_given(d):
+    script(d, "a.sh", "exit 5")
+    r = fp(d, "--check", CHECK, "--run", RUN, "--error-exit", "9", "--", "a.sh")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "WARN" not in r.stderr
+
+
+def test_bisect_clean_with_all_nonzero_warns(d):
+    names = make5(d, polluter_idx=-1)
+    r = fp(d, "--check", CHECK, "--run", 'for f in {}; do sh "$f"; done; exit 5',
+           "--mode", "bisect", "--reset", RESET, "--", *names)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "（其中 5 個檔的測試指令結束碼非 0：5×5）" in r.stdout
+    assert "WARN 每個檔的測試指令都以 exit 5 結束" in r.stderr
+
+
+def test_usage_header_documents_error_exit():
+    head = TOOL.read_text(encoding="utf-8").split('"""')[1]
+    assert "--error-exit" in head and "--error-exit 4,5" in head
