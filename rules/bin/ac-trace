@@ -79,14 +79,16 @@ def find_col(header: list[str], *keys: str) -> int | None:
     return None
 
 
-def trace_table(text: str):
+def trace_tables(text: str):
+    """所有追溯表（表頭第一欄 AC，另有 task 欄與測試欄）：[(列[], task 欄, 測試欄)]。"""
+    out = []
     for t in tables(text):
         h = t[0]
         if h and h[0].strip("* ").upper() == "AC":
             tc, xc = find_col(h, "task"), find_col(h, "測試", "test")
             if tc is not None and xc is not None:
-                return t[1:], tc, xc
-    return None
+                out.append((t[1:], tc, xc))
+    return out
 
 
 EMPTY = {"", "-", "—", "–", "tbd", "todo", "n/a", "na", "待補", "待定", "待填", "無", "none", "?", "？"}
@@ -101,24 +103,61 @@ def is_empty(cell: str) -> bool:
     return t.lower() in EMPTY
 
 
-def check_trace(rows, tc: int, xc: int, defined: list[int]) -> list[tuple[int, str, str, str]]:
+BRACKET_RE = re.compile(r"[(（][^()（）]*[)）]")
+SEP_AC_RE = re.compile(r"[\s、，,/／與和及]+AC(\d+)(?!\d)")
+
+
+def cell_acs(cell: str) -> tuple[list[int], list[str]]:
+    """AC 欄涵蓋的編號與範圍寫法：括號內不算；第一個編號後只有「分隔符＋AC 編號」才接著算列舉。"""
+    t = re.sub(r"[*_`]", "", cell)
+    while True:
+        t2 = BRACKET_RE.sub(" ", t)
+        if t2 == t:
+            break
+        t = t2
+    if not ID_RE.match(t):
+        return [], []
+    ranges = [m.group(0) for m in RANGE_RE.finditer(t)]
+    t = RANGE_RE.sub(" ", t)
+    m = ANY_AC_RE.search(t)
+    if not m:
+        return [], ranges
+    ids, pos = [int(m.group(1))], m.end()
+    while True:
+        mm = SEP_AC_RE.match(t, pos)
+        if not mm:
+            break
+        ids.append(int(mm.group(1)))
+        pos = mm.end()
+    return ids, ranges
+
+
+def check_trace(tabs, defined: list[int]) -> list[tuple[int, str, str, str]]:
     gaps = []
-    by_id = {}
-    for r in rows:
-        m = ID_RE.match(r[0]) if r else None
-        if m:
-            by_id.setdefault(int(m.group(1)), r)
+    by_id: dict[int, list] = {}  # AC -> [(表序, 列序, 列, task 欄, 測試欄)]
+    for ti, (rows, tc, xc) in enumerate(tabs, 1):
+        for ri, r in enumerate(rows, 1):
+            if not r:
+                continue
+            ids, ranges = cell_acs(r[0])
+            for txt in ranges:
+                gaps.append((int(RANGE_RE.match(txt).group(1)), "RANGE", txt, "追溯表用範圍寫法，不算對到任何一條，請逐條列出"))
+            for n in sorted(set(ids)):
+                by_id.setdefault(n, []).append((ti, ri, r, tc, xc))
     for n in sorted(set(by_id) - set(defined)):
         gaps.append((n, "UNDEFINED", "AC%d" % n, "plan 追溯表出現 plan 沒定義的 AC"))
     for n in defined:
-        r = by_id.get(n)
-        if r is None:
-            gaps.append((n, "NO-ROW", "AC%d" % n, "追溯表沒有這條 AC 的列"))
+        lab, hits = "AC%d" % n, by_id.get(n)
+        if not hits:
+            gaps.append((n, "NO-ROW", lab, "追溯表沒有這條 AC 的列"))
             continue
-        if tc >= len(r) or is_empty(r[tc]):
-            gaps.append((n, "NO-TASK", "AC%d" % n, "追溯表 task 欄是空的"))
-        if xc >= len(r) or is_empty(r[xc]):
-            gaps.append((n, "NO-TEST", "AC%d" % n, "追溯表測試欄是空的"))
+        multi = len(hits) > 1 or len(tabs) > 1
+        for ti, ri, r, tc, xc in hits:
+            where = "（第 %d 張表第 %d 列）" % (ti, ri) if multi else ""
+            if tc >= len(r) or is_empty(r[tc]):
+                gaps.append((n, "NO-TASK", lab, "追溯表 task 欄是空的" + where))
+            if xc >= len(r) or is_empty(r[xc]):
+                gaps.append((n, "NO-TEST", lab, "追溯表測試欄是空的" + where))
     return gaps
 
 
@@ -126,7 +165,9 @@ CHECK_RE = re.compile(r"^\s*[-*+]\s+\[[ xX]\]\s+(.*)$")
 ANY_AC_RE = re.compile(r"(?<![A-Za-z0-9])AC(\d+)(?!\d)")
 
 
-RANGE_RE = re.compile(r"(?<![A-Za-z0-9])AC(\d+)\s*(?:[～~〜\-–—－]|到|至)\s*(?:AC)?(\d+)(?!\d)")
+RANGE_RE = re.compile(
+    r"(?<![A-Za-z0-9])AC(\d+)\s*(?:[～~〜\-–—－]|到|至)\s*(?:AC\d+(?!\d)|\d+(?!\d)(?=\s*(?:$|[^\w\s])))"
+)  # 純數字終點後面接文字（例如「AC1 - 3 次」）不算範圍
 
 
 def scan_tasks(text: str) -> tuple[set[int], list[tuple[int, str]]]:
@@ -169,9 +210,9 @@ def result_rows(text: str):
 def check_walkthrough(rows, defined: list[int]) -> list[tuple[int, str, str, str]]:
     by_id: dict[int, list] = {}
     for r, rc, ec in rows:
-        m = ID_RE.match(r[0]) if r else None
-        if m:
-            by_id.setdefault(int(m.group(1)), []).append((r, rc, ec))
+        if r:
+            for n in sorted(set(cell_acs(r[0])[0])):
+                by_id.setdefault(n, []).append((r, rc, ec))
     gaps = []
     for n in defined:
         lab, rs = "AC%d" % n, by_id.get(n)
@@ -217,10 +258,10 @@ def main(argv: list[str]) -> int:
     defined = sorted(set(all_defs))
     if not defined:
         return fail("plan 沒有任何 AC 定義（清單項開頭要是 AC<數字>）")
-    tt = trace_table(plan)
-    if tt is None:
+    tt = trace_tables(plan)
+    if not tt:
         return fail("plan 找不到追溯表（表頭第一欄 AC，另有 task 欄與測試欄）")
-    gaps = check_trace(tt[0], tt[1], tt[2], defined)
+    gaps = check_trace(tt, defined)
     gaps += [(n, "DUPLICATE", "AC%d" % n, "plan 定義了 %d 次" % all_defs.count(n)) for n in defined if all_defs.count(n) > 1]
     task = read_md(args.task)
     gaps += check_tasks(task, defined)

@@ -430,3 +430,100 @@ def test_a_path_named_in_the_map_and_by_a_marker_is_listed_once(repo: Path):
     write(repo, "plan.md", "## 檔案地圖\n`src/gone.py`\n## Components\n- [NEW] `src/gone.py`\n")
     result = run(repo, "--base", "main", "--plan", "plan.md")
     assert missing_of(result) == ["STUB-SCAN: MISSING src/gone.py"]
+
+
+# ---- 修正輪 2 ----
+
+def test_longer_or_prefixed_words_do_not_count_as_mentioning_the_stem(repo: Path):
+    write(repo, "src/export.py", "x = 1\n")
+    write(repo, "src/base.py", "import exporter\nfrom lib import reexport, export_all\nexport_ = 1\nmy_export = 2\n")
+    assert len(orphans(run(repo, "--base", "main"))) == 1
+
+
+def ambiguous(result: subprocess.CompletedProcess) -> list[str]:
+    return [l for l in result.stdout.splitlines() if l.startswith("STUB-SCAN: AMBIGUOUS ")]
+
+
+def test_a_mentioned_new_file_with_a_same_named_product_file_elsewhere_is_ambiguous(repo: Path):
+    write(repo, "a/utils.py", "x = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a/utils")
+    write(repo, "b/utils.py", "y = 1\n")
+    write(repo, "src/base.py", "import utils\n")
+    result = run(repo, "--base", "HEAD")
+    assert ambiguous(result) == ["STUB-SCAN: AMBIGUOUS b/utils.py 有同名檔 a/utils.py，引用可能是指它"]
+    assert orphans(result) == []
+    assert result.returncode == 3
+    assert result.stdout.splitlines()[-1] == "STUB-SCAN: 1 筆待裁決（STUB 0／ORPHAN 0／MISSING 0／AMBIGUOUS 1）"
+
+
+def test_same_stem_in_tests_docs_or_deleted_files_is_not_ambiguity(repo: Path):
+    write(repo, "tests/utils.py", "x = 1\n")
+    write(repo, "docs/utils.md", "x\n")
+    write(repo, "old/utils.py", "x = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "others")
+    (repo / "old" / "utils.py").unlink()
+    write(repo, "b/utils.py", "y = 1\n")
+    write(repo, "src/base.py", "import utils\n")
+    result = run(repo, "--base", "HEAD")
+    assert ambiguous(result) == []
+    assert result.returncode == 0, result.stdout
+
+
+def test_an_orphan_with_a_same_named_file_is_only_an_orphan(repo: Path):
+    write(repo, "a/utils.py", "x = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a/utils")
+    write(repo, "b/utils.py", "y = 1\n")
+    result = run(repo, "--base", "HEAD")
+    assert ambiguous(result) == []
+    assert len(orphans(result)) == 1
+
+
+@pytest.mark.parametrize("body", [
+    "def f():\n    ...\n",
+    "class A:\n    ...\n",
+    "def f():\n    ...  # later\n",
+    "class P:\n    def m(self):\n        ...\n",
+    "from typing import Protocol\n\nclass P(Protocol):\n    def m(self):\n        return 1\n\ndef g():\n    ...\n",
+])
+def test_a_lone_ellipsis_body_is_a_stub(repo: Path, body: str):
+    write(repo, "src/feature.py", body)
+    result = run(repo, "--base", "main")
+    assert len(stubs(result)) == 1, result.stdout
+
+
+@pytest.mark.parametrize("rel,body", [
+    ("src/feature.pyi", "def f() -> int: ...\n\ndef g():\n    ...\n"),
+    ("src/feature.py", "from typing import Protocol\n\nclass P(Protocol):\n    def m(self) -> int:\n        ...\n"),
+    ("src/feature.py", "from abc import abstractmethod\n\nclass B:\n    @abstractmethod\n    def m(self):\n        ...\n"),
+    ("src/feature.py", "from typing import overload\n\n@overload\ndef f(x: int) -> int:\n    ...\n@overload\ndef f(x: str) -> str:\n    ...\ndef f(x):\n    return x\n"),
+    ("src/feature.py", "class Q(typing.Protocol[T]):\n    class Inner:\n        def m(self):\n            ...\n"),
+])
+def test_ellipsis_in_pyi_protocol_abstract_or_overload_is_not_a_stub(repo: Path, rel: str, body: str):
+    write(repo, rel, body)
+    result = run(repo, "--base", "main")
+    assert stubs(result) == [], result.stdout
+
+
+def test_ellipsis_only_counts_in_python_files_and_return_none_stays_unlisted(repo: Path):
+    write(repo, "src/feature.js", "function f() {\n  ...\n}\n")
+    write(repo, "src/other.py", "def f():\n    return None\n")
+    assert stubs(run(repo, "--base", "main")) == []
+
+
+def test_missing_test_lock_error_says_where_to_put_it_and_how(tmp_path: Path):
+    import shutil
+    lone = tmp_path / "tool"
+    lone.mkdir()
+    shutil.copy(TOOL, lone / "stub-scan")
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "--allow-empty", "-m", "x")
+    result = subprocess.run([str(lone / "stub-scan"), "--base", "main"], cwd=repo, capture_output=True, text=True)
+    assert result.returncode == 2
+    assert "需要 test-lock 放在同一個資料夾" in result.stderr
+    assert "~/bin/test-lock" in result.stderr
+    assert str(lone) in result.stderr

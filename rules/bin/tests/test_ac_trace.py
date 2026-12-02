@@ -377,3 +377,171 @@ def test_ac_token_needs_a_word_boundary_and_uppercase(tmp_path, text):
     code, out, err = run(tmp_path, task="- [ ] T1-1（AC1）\n- [ ] %s\n" % text)
     assert code == 3, (code, out, err)
     assert lines(out) == ["AC-TRACE: NOT-IN-TASKS AC2 task.md 沒有核取項目寫到這條 AC"]
+
+
+HDR = "| AC | task 編號 | 測試名稱（含檔案） |\n|----|-----------|--------------------|\n"
+
+
+def test_second_row_of_same_ac_with_empty_task_is_reported_with_location(tmp_path):
+    plan = PLAN + "| AC2 | TODO | `test_b2` |\n"
+    code, out, err = run(tmp_path, plan=plan)
+    assert code == 3, (code, out, err)
+    assert lines(out) == ["AC-TRACE: NO-TASK AC2 追溯表 task 欄是空的（第 1 張表第 3 列）"]
+
+
+def test_second_row_of_same_ac_with_empty_test_is_reported_with_location(tmp_path):
+    plan = PLAN + "| AC1 | T1-9 | - |\n"
+    code, out, err = run(tmp_path, plan=plan)
+    assert code == 3, (code, out, err)
+    assert lines(out) == ["AC-TRACE: NO-TEST AC1 追溯表測試欄是空的（第 1 張表第 3 列）"]
+
+
+def test_two_filled_rows_for_same_ac_are_ok(tmp_path):
+    plan = PLAN + "| AC2 | T1-9 | `test_b2` |\n"
+    code, out, err = run(tmp_path, plan=plan)
+    assert (code, lines(out)) == (0, ["AC-TRACE: OK 2 條 AC"]), (code, out, err)
+
+
+def test_second_trace_table_is_also_read(tmp_path):
+    plan = PLAN + "\n### 補充\n\n" + HDR + "| AC2 | - | `test_b3` |\n"
+    code, out, err = run(tmp_path, plan=plan)
+    assert code == 3, (code, out, err)
+    assert lines(out) == ["AC-TRACE: NO-TASK AC2 追溯表 task 欄是空的（第 2 張表第 1 列）"]
+
+
+def test_acs_split_across_two_trace_tables_are_ok(tmp_path):
+    first, second = PLAN.split("| AC2 | T1-2 |")
+    plan = first + "\n### 第二張\n\n" + HDR + "| AC2 | T1-2 |" + second
+    code, out, err = run(tmp_path, plan=plan)
+    assert (code, lines(out)) == (0, ["AC-TRACE: OK 2 條 AC"]), (code, out, err)
+
+
+def test_ac_absent_from_every_trace_table_is_no_row(tmp_path):
+    plan = PLAN.replace("| AC2 | T1-2 | `test_b` (tests/test_x.py) |\n", "") + "\n" + HDR + "| AC1 | T1-8 | `t` |\n"
+    code, out, err = run(tmp_path, plan=plan)
+    assert code == 3, (code, out, err)
+    assert lines(out) == ["AC-TRACE: NO-ROW AC2 追溯表沒有這條 AC 的列"]
+
+
+def test_one_cell_listing_several_acs_gives_each_a_row(tmp_path):
+    plan = PLAN.replace("| AC1 | T1-1 |", "| AC1、AC2 | T1-1 |").replace("| AC2 | T1-2 | `test_b` (tests/test_x.py) |\n", "")
+    code, out, err = run(tmp_path, plan=plan)
+    assert (code, lines(out)) == (0, ["AC-TRACE: OK 2 條 AC"]), (code, out, err)
+
+
+def test_one_cell_listing_several_acs_checks_each_against_the_row(tmp_path):
+    plan = PLAN.replace("| AC1 | T1-1 | `test_a` (tests/test_x.py) |", "| AC1, AC2 | - | `test_a` |").replace(
+        "| AC2 | T1-2 | `test_b` (tests/test_x.py) |\n", "")
+    code, out, err = run(tmp_path, plan=plan)
+    assert code == 3, (code, out, err)
+    assert lines(out) == ["AC-TRACE: NO-TASK AC1 追溯表 task 欄是空的", "AC-TRACE: NO-TASK AC2 追溯表 task 欄是空的"]
+
+
+@pytest.mark.parametrize("rng", ["AC1～AC2", "AC1-AC2", "AC1~2", "AC1 到 AC2"])
+def test_range_in_trace_ac_cell_is_range_and_covers_nothing(tmp_path, rng):
+    plan = PLAN.replace("| AC1 | T1-1 |", "| %s | T1-1 |" % rng).replace("| AC2 | T1-2 | `test_b` (tests/test_x.py) |\n", "")
+    code, out, err = run(tmp_path, plan=plan)
+    assert code == 3, (code, out, err)
+    got = lines(out)
+    assert [g for g in got if " RANGE " in g] == ["AC-TRACE: RANGE %s 追溯表用範圍寫法，不算對到任何一條，請逐條列出" % rng], got
+    assert "AC-TRACE: NO-ROW AC1 追溯表沒有這條 AC 的列" in got and "AC-TRACE: NO-ROW AC2 追溯表沒有這條 AC 的列" in got
+    assert len(got) == 3, got
+
+
+def test_undefined_ac_in_multi_ac_cell_is_reported_once(tmp_path):
+    plan = PLAN + "| AC8、AC9 | T1-9 | `t` |\n"
+    code, out, err = run(tmp_path, plan=plan)
+    assert code == 3, (code, out, err)
+    assert lines(out) == ["AC-TRACE: UNDEFINED AC8 plan 追溯表出現 plan 沒定義的 AC", "AC-TRACE: UNDEFINED AC9 plan 追溯表出現 plan 沒定義的 AC"]
+
+
+def test_single_row_ac_in_second_table_with_empty_cell_reports_location(tmp_path):
+    first, second = PLAN.split("| AC2 | T1-2 |")
+    plan = first + "\n### 第二張\n\n" + HDR + "| AC2 | - | `test_b` |\n"
+    code, out, err = run(tmp_path, plan=plan)
+    assert code == 3, (code, out, err)
+    assert lines(out) == ["AC-TRACE: NO-TASK AC2 追溯表 task 欄是空的（第 2 張表第 1 列）"]
+
+
+PLAN13 = """# 計畫
+
+- AC1 Given a When b Then c
+- AC3 Given d When e Then f
+
+| AC | task 編號 | 測試名稱（含檔案） |
+|----|-----------|--------------------|
+| %s | T1 | `test_a` |
+"""
+TASK13 = "- [ ] T1（AC1）\n- [ ] T2（AC3）\n"
+NOROW1 = ["AC-TRACE: NO-ROW AC1 追溯表沒有這條 AC 的列"]
+
+
+@pytest.mark.parametrize("cell", [
+    "AC3（AC1 的邊界）", "AC3(AC1 的邊界)", "AC3 (見 AC1)", "AC3，同 AC1 的做法", "AC3, 同 AC1 的做法",
+    "AC3 同 AC1 的做法", "AC3 參考 AC1", "AC3：AC1 的補充",
+])
+def test_mention_of_another_ac_does_not_give_it_a_row(tmp_path, cell):
+    code, out, err = run(tmp_path, plan=PLAN13 % cell, task=TASK13)
+    assert code == 3, (code, out, err)
+    assert lines(out) == NOROW1
+
+
+@pytest.mark.parametrize("cell", [
+    "AC1、AC3", "AC1，AC3", "AC1,AC3", "AC1, AC3", "AC1 AC3", "AC1/AC3", "AC1／AC3", "AC1與AC3", "AC1和AC3", "AC1及AC3",
+    "AC1 與 AC3", "AC1、 AC3 邊界", "**AC1**、AC3",
+])
+def test_separator_listing_covers_each_ac(tmp_path, cell):
+    code, out, err = run(tmp_path, plan=PLAN13 % cell, task=TASK13)
+    assert (code, lines(out)) == (0, ["AC-TRACE: OK 2 條 AC"]), (code, out, err)
+
+
+def test_walkthrough_mention_of_another_ac_does_not_give_it_a_row(tmp_path):
+    walk = "| AC | 結果 | 證據 |\n|--|--|--|\n| AC3（AC1 的邊界） | ✅ | e |\n"
+    plan = PLAN13 % "AC1、AC3"
+    code, out, err = run(tmp_path, plan=plan, task=TASK13, walk=walk)
+    assert code == 3, (code, out, err)
+    assert lines(out) == ["AC-TRACE: NO-RESULT AC1 walkthrough 結果表沒有這條 AC 的列"]
+
+
+def test_walkthrough_listing_cell_covers_each_ac(tmp_path):
+    walk = "| AC | 結果 | 證據 |\n|--|--|--|\n| AC1、AC3 | ✅ | e |\n"
+    code, out, err = run(tmp_path, plan=PLAN13 % "AC1、AC3", task=TASK13, walk=walk)
+    assert (code, lines(out)) == (0, ["AC-TRACE: OK 2 條 AC"]), (code, out, err)
+
+
+def test_walkthrough_listing_cell_with_cross_fails_each_ac(tmp_path):
+    walk = "| AC | 結果 | 證據 |\n|--|--|--|\n| AC1、AC3 | ❌ | e |\n"
+    code, out, err = run(tmp_path, plan=PLAN13 % "AC1、AC3", task=TASK13, walk=walk)
+    assert code == 3, (code, out, err)
+    assert lines(out) == ["AC-TRACE: FAILED AC1 walkthrough 結果是 ❌", "AC-TRACE: FAILED AC3 walkthrough 結果是 ❌"]
+
+
+@pytest.mark.parametrize("text", ["AC1 - 3 次", "AC1 ~ 3 次", "AC1-3 times", "AC1－3次"])
+def test_ac_followed_by_dash_number_and_words_is_not_a_range_in_task(tmp_path, text):
+    code, out, err = run(tmp_path, task="- [ ] T1（%s）\n- [ ] T2（AC2）\n" % text)
+    assert (code, lines(out)) == (0, ["AC-TRACE: OK 2 條 AC"]), (code, out, err)
+
+
+def test_ac_followed_by_dash_number_and_words_is_not_a_range_in_trace(tmp_path):
+    plan = PLAN.replace("| AC1 | T1-1 |", "| AC1 - 3 次 | T1-1 |")
+    code, out, err = run(tmp_path, plan=plan)
+    assert (code, lines(out)) == (0, ["AC-TRACE: OK 2 條 AC"]), (code, out, err)
+
+
+@pytest.mark.parametrize("text", ["AC1-2", "AC1~2。", "AC1～2）", "AC1 - 2，其餘", "AC1-AC2 次"])
+def test_pure_number_range_still_a_range_when_not_followed_by_words(tmp_path, text):
+    code, out, err = run(tmp_path, task="- [ ] T1（%s）\n" % text)
+    assert code == 3, (code, out, err)
+    assert sum(1 for ln in lines(out) if " RANGE " in ln) == 1, out
+
+
+@pytest.mark.parametrize("cell", ["AC1（見 AC9）、AC3", "AC1(見 AC9)、AC3", "（舊 AC9）AC1、AC3", "(舊 AC9) AC1、AC3"])
+def test_bracketed_text_is_skipped_before_and_inside_a_listing(tmp_path, cell):
+    code, out, err = run(tmp_path, plan=PLAN13 % cell, task=TASK13)
+    assert (code, lines(out)) == (0, ["AC-TRACE: OK 2 條 AC"]), (code, out, err)
+
+
+def test_cell_not_starting_with_an_ac_gives_no_row(tmp_path):
+    code, out, err = run(tmp_path, plan=PLAN13 % "AC3" + "| 見 AC1 | T9 | `t` |\n", task=TASK13)
+    assert code == 3, (code, out, err)
+    assert lines(out) == NOROW1

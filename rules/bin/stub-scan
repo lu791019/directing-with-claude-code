@@ -26,7 +26,10 @@ STUB_RE = re.compile(
 MARKER_RE = re.compile(r"\[(NEW|MODIFY|DELETE)(?:/(?:NEW|MODIFY))*\]\s*`?([^\s`，。：；、）)]+)")
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 SNIPPET = 120
-KINDS = ("STUB", "ORPHAN", "MISSING", "NOT-DELETED")
+KINDS = ("STUB", "ORPHAN", "MISSING", "NOT-DELETED", "AMBIGUOUS")
+OPTIONAL_KINDS = ("NOT-DELETED", "AMBIGUOUS")
+ELLIPSIS_RE = re.compile(r"^\s*\.\.\.\s*(#.*)?$")
+EXEMPT_DECORATOR_RE = re.compile(r"^@(\w+\.)*(abstractmethod|abstractproperty|overload)\b")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 ANCHOR_RE = re.compile(r":\d+(-\d+)?$")
 CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
@@ -64,7 +67,8 @@ def added_lines(diff: str) -> list[tuple[int, str]]:
 def load_test_lock():
     path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "test-lock")
     if not os.path.isfile(path):
-        raise ToolError("找不到 test-lock（測試檔判定只在它那裡）：%s" % path)
+        raise ToolError("需要 test-lock 放在同一個資料夾（找不到 %s）；"
+                        "裝法：把 ~/bin/test-lock 與 stub-scan 放在同一個資料夾，或把 stub-scan 的 symlink 指回 ~/bin" % path)
     loader = importlib.machinery.SourceFileLoader("test_lock_rules", path)
     spec = importlib.util.spec_from_loader("test_lock_rules", loader)
     module = importlib.util.module_from_spec(spec)
@@ -113,12 +117,47 @@ def scan(root: str, base: str, specs: list[str]) -> tuple[list[str], int]:
         if not classifier.is_product(name):
             continue
         for number, text in lines:
-            if STUB_RE.search(text) and not WAIVER_RE.search(text):
+            if WAIVER_RE.search(text):
+                continue
+            if STUB_RE.search(text) or (ELLIPSIS_RE.match(text) and bare_ellipsis(root, name, number)):
                 hits.append("STUB-SCAN: STUB %s:%d %s" % (name, number, text[:SNIPPET]))
     new_files = [n for n, is_new, _ in changes_list if is_new and classifier.is_product(n)]
     hits.extend(orphans(root, classifier, new_files))
     scanned = sum(1 for n, _, _ in changes_list if classifier.is_product(n))
     return hits, scanned
+
+
+def indent_of(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def bare_ellipsis(root: str, name: str, number: int) -> bool:
+    """Python 本體只有 ...：.pyi、Protocol 類別、@abstractmethod、@overload 底下不算；判斷不了的算。"""
+    if not name.endswith(".py"):
+        return False
+    try:
+        with open(os.path.join(root, name), encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return True
+    if number > len(lines):
+        return True
+    index, indent = number - 1, indent_of(lines[number - 1])
+    while indent > 0:
+        j = index - 1
+        while j >= 0 and (not lines[j].strip() or indent_of(lines[j]) >= indent):
+            j -= 1
+        if j < 0:
+            return True
+        header, k = lines[j], j - 1
+        while k >= 0 and lines[k].strip().startswith("@") and indent_of(lines[k]) == indent_of(header):
+            if EXEMPT_DECORATOR_RE.match(lines[k].strip()):
+                return False
+            k -= 1
+        if header.lstrip().startswith("class") and re.search(r"\bProtocol\b", header):
+            return False
+        index, indent = j, indent_of(header)
+    return True
 
 
 def stem_of(rel: str) -> str:
@@ -144,9 +183,13 @@ def orphans(root: str, classifier: Classifier, new_files: list[str]) -> list[str
     hits = []
     for name in (n for n in new_files if n in texts):
         stem = stem_of(name)
-        pattern = re.compile(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % re.escape(stem))
+        pattern = re.compile(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(stem))
         others = [n for n in texts if n != name and pattern.search(texts[n])]
         if any(classifier.is_product(n) for n in others):
+            twins = [n for n in tracked if n != name and stem_of(n) == stem and classifier.is_product(n)
+                     and os.path.isfile(os.path.join(root, n))]
+            if twins:
+                hits.append("STUB-SCAN: AMBIGUOUS %s 有同名檔 %s，引用可能是指它" % (name, twins[0]))
             continue
         note = "（只有測試提到）" if any(classifier.is_test(n) for n in others) else ""
         hits.append("STUB-SCAN: ORPHAN %s 沒有其他檔案提到 %s%s" % (name, stem, note))
@@ -264,7 +307,7 @@ def main(argv: list[str]) -> int:
         print("STUB-SCAN: OK 掃了 %d 個檔%s" % (scanned, "（範圍內沒有改動）" if specs and not scanned else ""))
         return 0
     counts = {kind: sum(1 for h in hits if h.startswith("STUB-SCAN: %s " % kind)) for kind in KINDS}
-    shown = [k for k in KINDS if k != "NOT-DELETED" or counts[k]]
+    shown = [k for k in KINDS if k not in OPTIONAL_KINDS or counts[k]]
     print("STUB-SCAN: %d 筆待裁決（%s）" % (len(hits), "／".join("%s %d" % (k, counts[k]) for k in shown)))
     return 3
 

@@ -19,21 +19,42 @@ if [ -x "$HOME/bin/test-lock" ]; then
   case $? in 0) is_test=true ;; 10) is_test=false ;; esac
 fi
 classifier=test-lock
+rel_root=n/a
+path_for_check="$path"
 if [ -z "$is_test" ]; then
+  rel_root=none
   classifier=fallback
   echo "test-edit-guard：~/bin/test-lock classify 不能用，改用 hook 內建的判定（可能和 test-lock 不一致）" >&2
+  # 只看 repo 根（git 根，否則 cwd）以下的相對路徑，上層資料夾叫 Tests／spec 不能影響判定；拿不到根時維持整條路徑並標 rel_root=none
+  probe=$(dirname "$path")
+  while [ ! -d "$probe" ] && [ "$probe" != "/" ] && [ "$probe" != "." ]; do probe=$(dirname "$probe"); done
+  if [ -d "$probe" ] && [ "$probe" != "." ]; then
+    real_full="$(cd "$probe" && pwd -P)${path#"$probe"}"
+    root=$(git -C "$probe" rev-parse --show-toplevel 2>/dev/null)
+    if [ -z "$root" ] && [ -n "$cwd" ] && [ -d "$cwd" ]; then root="$cwd"; rel_root=cwd; else rel_root=git; fi
+    if [ -d "$root" ]; then
+      root=$(cd "$root" && pwd -P)
+      case "$real_full" in "$root"/*) path_for_check="/${real_full#"$root"/}" ;; *) rel_root=none ;; esac
+    else
+      rel_root=none
+    fi
+  fi
   ai_dir=$(jq -r '.paths.caseRoot // empty' "$cwd/.claude/project.json" 2>/dev/null)
   in_case=false
-  case "$path" in */ai/spec/*|*/ai_docs/spec/*) in_case=true ;; esac
-  [ -n "$ai_dir" ] && case "$path" in */"$ai_dir"/spec/*) in_case=true ;; esac
+  case "$path_for_check" in */ai/spec/*|*/ai_docs/spec/*|ai/spec/*|ai_docs/spec/*) in_case=true ;; esac
+  [ -n "$ai_dir" ] && case "$path_for_check" in */"$ai_dir"/spec/*) in_case=true ;; esac
   case "$base" in
     test_*.py|*_test.py|*_test.go|*_test_skeleton.py|*.feature|conftest.py|*.test.*|*.spec.*|*_spec.*) is_test=true ;;
     *) is_test=false ;;
   esac
   if [ "$is_test" = false ] && [ "$in_case" = false ]; then
-    case "$path" in
+    lpath=$(printf '%s' "$path_for_check" | tr 'A-Z' 'a-z'); lbase=$(printf '%s' "$base" | tr 'A-Z' 'a-z')
+    case "$lpath" in
       */tests/*|*/test/*|*/__tests__/*|*/e2e/*) is_test=true ;;
-      */spec/*) case "$base" in *.md|*.txt|*.html) ;; *) is_test=true ;; esac ;;
+      */spec/*|*/specs/*) case "$lbase" in
+          *.md|*.txt|*.html|openapi|swagger|asyncapi|openapi.*|swagger.*|asyncapi.*|*.openapi.yaml|*.openapi.yml|*.openapi.json|*.swagger.yaml|*.swagger.yml|*.swagger.json) ;;
+          *) is_test=true ;;
+        esac ;;
     esac
   fi
 fi
@@ -55,8 +76,8 @@ fi
 mkdir -p "$(dirname "$LOG")"
 jq -nc --arg t "$(date -u +%FT%TZ)" --arg type "$agent_type" --arg a "$agent_id" --arg p "$path" \
   --arg tool "$(printf '%s' "$input" | jq -r '.tool_name')" --arg cwd "$cwd" \
-  --argjson locked "$locked" --argjson blocked "$([ "$is_test" = true ] && echo "$locked" || echo false)" --arg check "$lock_check" --arg cl "$classifier" \
-  '{time:$t,agent_type:$type,agent_id:$a,tool:$tool,path:$p,cwd:$cwd,locked:$locked,blocked:$blocked,lock_check:$check,classifier:$cl}' >> "$LOG"
+  --argjson locked "$locked" --argjson blocked "$([ "$is_test" = true ] && echo "$locked" || echo false)" --arg check "$lock_check" --arg cl "$classifier" --arg rr "$rel_root" \
+  '{time:$t,agent_type:$type,agent_id:$a,tool:$tool,path:$p,cwd:$cwd,locked:$locked,blocked:$blocked,lock_check:$check,classifier:$cl,rel_root:$rr}' >> "$LOG"
 if [ "$is_test" = true ] && [ "$locked" = true ]; then
   echo "這一輪標了 TESTS=locked，不可修改測試檔 ${path}。測試若真的有錯，停下來在回報寫明哪一條、為什麼錯，由主線決定。" >&2
   exit 2

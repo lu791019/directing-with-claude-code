@@ -65,4 +65,37 @@ HOME="$T/fakehome" case_ "工具不存在：備援判定放行案子文件" "$(J
 if [ "$(jq -s '[.[]|select(.classifier=="fallback")]|length' "$TEST_EDIT_GUARD_LOG")" = 2 ]; then echo "PASS 備援判定每次都留紀錄（含非測試檔）"; else echo "FAIL 備援判定沒有為兩次呼叫各留一筆 classifier=fallback"; fail=1; fi
 mkdir -p "$T/fakehome2/bin"; printf '#!/bin/sh\nexit 1\n' > "$T/fakehome2/bin/test-lock"; chmod +x "$T/fakehome2/bin/test-lock"
 HOME="$T/fakehome2" case_ "工具回傳 1：走備援仍擋測試檔" "$(JT /r/tests/test_a.py)" 2
+# 備援判定要和 test-lock classify 一致：規格資料檔不算測試、目錄名不分大小寫
+HOME="$T/fakehome" case_ "備援：spec/ 下的 yaml 規格檔不擋" "$(JT /r/api/spec/openapi.yaml)" 0
+HOME="$T/fakehome" case_ "備援：specs/ 下的 json 資料檔要擋" "$(JT /r/specs/schema.json)" 2
+HOME="$T/fakehome" case_ "備援：spec/ 下的輔助程式仍擋" "$(JT /r/spec/support/helpers.rb)" 2
+HOME="$T/fakehome" case_ "備援：specs/ 下的輔助程式擋" "$(JT /r/specs/support/helpers.py)" 2
+HOME="$T/fakehome" case_ "備援：tests/ 下的 json 資料仍擋" "$(JT /r/tests/fixtures/data.json)" 2
+HOME="$T/fakehome" case_ "備援：Tests/ 大小寫不同仍擋" "$(JT /r/Tests/helpers.py)" 2
+HOME="$T/fakehome" case_ "備援：E2E/ 大寫仍擋" "$(JT /r/E2E/run.ts)" 2
+HOME="$T/fakehome" case_ "備援：Spec/ 下的 yaml 不擋" "$(JT /r/Spec/openapi.yaml)" 0
+case_ "classify：spec/ 下的 yaml 不擋" "$(JT /r/api/spec/openapi.yaml)" 0
+case_ "classify：Tests/ 大小寫不同仍擋" "$(JT /r/Tests/helpers.py)" 2
+HOME="$T/fakehome" case_ "備援：spec/ 下的 jasmine.json 擋" "$(JT /r/spec/support/jasmine.json)" 2
+HOME="$T/fakehome" case_ "備援：spec/ 下的 yml fixture 擋" "$(JT /r/spec/fixtures/users.yml)" 2
+HOME="$T/fakehome" case_ "備援：docs/specs 下的 swagger.json 不擋" "$(JT /r/docs/specs/pet.swagger.json)" 0
+HOME="$T/fakehome" case_ "備援：spec/ 下的 README.md 不擋" "$(JT /r/spec/README.md)" 0
+HOME="$T/fakehome" case_ "備援：specs/ 下的 asyncapi.xml 不擋" "$(JT /r/specs/AsyncAPI.xml)" 0
+case_ "classify：spec/ 下的 jasmine.json 擋" "$(JT /r/spec/support/jasmine.json)" 2
+case_ "classify：docs/specs 下的 pet.swagger.json 不擋" "$(JT /r/docs/specs/pet.swagger.json)" 0
+HOME="$T/fakehome" case_ "備援：spec/ 下的 openapi.v2.yaml 不擋" "$(JT /r/spec/openapi.v2.yaml)" 0
+case_ "classify：spec/ 下的 openapi.v2.yaml 不擋" "$(JT /r/spec/openapi.v2.yaml)" 0
+# 備援判定只看 repo 根以下的相對路徑：repo 放在名為 Tests／Test 的資料夾底下，不能讓全部檔案都變測試檔
+mkdir -p "$TP/Tests/r3" "$TP/Test/r4/src" "$TP/Tests/plain/src"; git init -q "$TP/Tests/r3"; git init -q "$TP/Test/r4"
+HOME="$T/fakehome" case_ "備援：repo 在 Tests/ 底下，實作檔不擋" "$(JT "$TP/Tests/r3/src/app.py")" 0
+HOME="$T/fakehome" case_ "備援：repo 在 Test/ 底下，實作檔不擋" "$(JT "$TP/Test/r4/src/app.py")" 0
+HOME="$T/fakehome" case_ "備援：repo 在 Tests/ 底下，repo 內 tests/ 仍擋" "$(JT "$TP/Tests/r3/tests/helpers.py")" 2
+HOME="$T/fakehome" case_ "備援：repo 內新檔（目錄尚不存在）不擋實作檔" "$(JT "$TP/Tests/r3/newdir/deep/app.py")" 0
+HOME="$T/fakehome" case_ "備援：沒有 git 但在 cwd 底下，只看 cwd 以下" "$(JD L "$TP/Tests/plain" "$TP/Tests/plain/src/app.py")" 0
+: > "$TEST_EDIT_GUARD_LOG"
+HOME="$T/fakehome" case_ "備援：拿不到 repo 根時維持整條路徑判定" "$(JT /r/tests/test_a.py)" 2
+if [ "$(jq -s 'last | .rel_root' "$TEST_EDIT_GUARD_LOG")" = '"none"' ]; then echo "PASS 拿不到 repo 根有標記進紀錄"; else echo "FAIL 沒有標 rel_root=none"; fail=1; fi
+HOME="$T/fakehome" case_ "備援：在 git 根底下標記 git" "$(JT "$TP/Tests/r3/tests/x.py")" 2
+if [ "$(jq -s 'last | .rel_root' "$TEST_EDIT_GUARD_LOG")" = '"git"' ]; then echo "PASS git 根有標記"; else echo "FAIL 沒有標 rel_root=git"; fail=1; fi
+HOME="$T/fakehome" case_ "備援：specs/ 下的 swagger.yaml 不擋" "$(JT /r/specs/swagger.yaml)" 0
 exit $fail

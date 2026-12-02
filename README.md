@@ -134,7 +134,8 @@ flowchart LR
 3. **分輪派工、黑白箱試用、工單收尾、交接、保溫**：各自整個資料夾放 `~/.claude/skills/`。工單收尾需要 `gh` CLI 並已登入。`dispatch-round/scripts/risk_paths.py` 可以連到 `~/bin/risk-paths` 當指令用。
 4. **規則**：`rules/*.md` 放 `~/.claude/rules/common/`；`rules/templates/` 放 `~/.claude/templates/`；`rules/hooks/test-edit-guard.sh` 放 `~/.claude/hooks/`，並在 `settings.json` 掛成 PreToolUse（matcher `Write|Edit|NotebookEdit`）。需要 `jq`。
    - 小工具：`mkdir -p ~/bin && cp rules/bin/{test-lock,ac-trace,stub-scan,find-polluter} ~/bin/ && chmod +x ~/bin/{test-lock,ac-trace,stub-scan,find-polluter}`（`~/bin` 要在 PATH 裡；需要 Python 3）。`stub-scan` 會載入同資料夾的 `test-lock`，兩個要放在一起。hook 會呼叫 `~/bin/test-lock classify` 判斷哪些是測試檔，沒裝時退回 hook 內建的判定並出聲。
-   - 測試：`cd rules/bin && uvx pytest -q tests/`，預設測 repo 內的副本；要測已安裝的版本，設環境變數 `TEST_LOCK=~/bin/test-lock`、`STUB_SCAN=~/bin/stub-scan`（`ac-trace`、`find-polluter` 的測試固定測 repo 內副本）。hook 測試：`bash rules/hooks/tests/test-edit-guard.test.sh`（它呼叫的是已安裝的 `~/bin/test-lock`）。
+   - 測試：`cd rules/bin && uvx pytest -q tests/`，預設測 repo 內的副本；要測已安裝的版本，設環境變數 `TEST_LOCK=~/bin/test-lock`、`STUB_SCAN=~/bin/stub-scan`（`ac-trace`、`find-polluter` 的測試固定測 repo 內副本）。hook 測試：`bash rules/hooks/tests/test-edit-guard.test.sh`（測試時把 HOME 指到暫存資料夾，呼叫的是 repo 內的 `test-lock`）。
+   - 幾個行為重點：`test-lock` 判斷測試檔時只看 repo 根以下的相對路徑、目錄名不分大小寫；`spec/`、`specs/` 底下的程式與 fixture 算測試，但 OpenAPI／Swagger 這類規格檔與說明文件不算（hook 沒裝 test-lock 時的備援判定也照同一套）。`ac-trace` 會逐列檢查追溯表，範圍寫法（「AC1～AC8」）不算對到。`find-polluter --error-exit 4,5` 可把測試框架「沒真的跑」的結束碼當錯誤，不誤判成乾淨。
 
 ## 哪些是範本
 
@@ -144,7 +145,7 @@ flowchart LR
 
 ## 沒有收錄的
 
-各 CXO 的知識庫與事業方向文件、決策歷史（archive）、董事會紀錄、檔案寫入紀錄 hook、名冊一致性檢查腳本（`cxo-lint.py`），以及流程裡引用的 `grill-me`、`no-hallucination`、`spec-html`、`uat-report`、`challenge-round`、`writing-round`、`code-reviewer`、`test-runtime-review` 等 skill、`test-timing` 計時工具，以及 AI 感檢查用的 `impeccable`、`unslop`、`zh-tw-humanizer`。檔案裡提到它們時，照文字描述的原則手動做即可。產品關卡用的 `product-design-harness` 是第三方 skill（MIT），這裡沒有收錄它的檔案，要用請到 [原 repo](https://github.com/cis2042/ux3-product-design-harness) 安裝。
+各 CXO 的知識庫與事業方向文件、決策歷史（archive）、董事會紀錄、檔案寫入紀錄 hook、名冊一致性檢查腳本（`cxo-lint.py`），以及流程裡引用的 `grill-me`、`no-hallucination`、`spec-html`、`uat-report`、`challenge-round`、`writing-round`、`code-reviewer`、`test-runtime-review`、`ux-santoryu`（UX 方法知識庫）等 skill、`test-timing` 計時工具，以及 AI 感檢查用的 `impeccable`、`unslop`、`zh-tw-humanizer`。檔案裡提到它們時，照文字描述的原則手動做即可。產品關卡用的 `product-design-harness` 是第三方 skill（MIT），這裡沒有收錄它的檔案，要用請到 [原 repo](https://github.com/cis2042/ux3-product-design-harness) 安裝。
 
 ## 出處
 
