@@ -63,6 +63,8 @@ Before marking code complete:
 
 Before reporting a Medium/High change as done, have it reviewed by something that did not write it and does not share the conversation: a subagent given only repo path, base/head SHA, stated intent, and `REVIEW.md` — or `/code-review`. The main session re-reading its own diff does not count; it shares the same blind spots. For personal repos this reviewer may be Codex (checks, fallback and before/after snapshot: dispatch-round §4-2); company repos need Dex's OK first.
 
+Medium/High, first review round only: also dispatch two extra fresh reviewers in parallel — intent alignment (given only the verbatim requirement and the diff) and verification gap (behaviour changed that no test would catch; tests that exist but never run do not count as coverage). Briefs: `dispatch-round/references/review-lenses.md` (Dex 2026-12-03).
+
 ## Review Output Format
 
 - First line is the count: `發現 N 則：重要 a／小意見 b／既有 c` — or `發現 0 則` when clean. Say so explicitly; silence is not a pass. The count must equal the findings listed.
