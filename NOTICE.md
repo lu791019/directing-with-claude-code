@@ -25,4 +25,5 @@
 - 引用的第三方 skill：`product-design-harness`（MIT License，https://github.com/cis2042/ux3-product-design-harness）。本 repo 只在 `README.md`、`dispatch-round/SKILL.md`、`rules/CLAUDE-global-excerpt.md` 與 CPO persona 裡提到並連結它，沒有複製它的任何檔案；要用請到原 repo 安裝。
 - 引用的第三方 skill 集：`superpowers`（MIT License，https://github.com/obra/superpowers）。本 repo 只在 `README.md`、`dispatch-round/SKILL.md`、`rules/CLAUDE-global-excerpt.md` 裡提到並連結它（發想用的 `brainstorming` 與對照表），沒有複製它的任何檔案；要用請到原 repo 安裝。
 - 引用的第三方指令集：`gsd`、`paul`、`opsx`（OpenSpec）。本 repo 只在 `rules/CLAUDE-global-excerpt.md` 與 `dispatch-round/SKILL.md` 提到它們的名稱與指令名，說明可以搭配主線的哪個階段，沒有複製它們的任何檔案；要用請到各自的原專案安裝。
+- 改寫自第三方的提示：`dispatch-round/references/review-lenses.md` 的兩份審查派工單，改寫自 BMAD-METHOD（MIT License，Copyright (c) 2025 BMad Code, LLC，https://github.com/bmad-code-org/BMAD-METHOD）的 Intent Alignment Auditor 與 verification-gap 審查提示，中文濃縮並加了兩條。`dispatch-round/SKILL.md` 三之三（無人值守時等代理回來）、六（先查再問）的想法也來自同一專案，條文是重新寫的。原專案的 MIT 授權聲明適用於沿用的部分。
 - 引用的公開文章：Felix Rieseberg〈Made by mechanical means〉、Anthropic〈Solving code review at Anthropic〉、Nielsen 十項啟發式。
