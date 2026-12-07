@@ -63,7 +63,7 @@ Before marking code complete:
 
 Before reporting a Medium/High change as done, have it reviewed by something that did not write it and does not share the conversation: a subagent given only repo path, base/head SHA, stated intent, and `REVIEW.md` — or `/code-review`. The main session re-reading its own diff does not count; it shares the same blind spots. For personal repos this reviewer may be Codex (checks, fallback and before/after snapshot: dispatch-round §4-2); company repos need Dex's OK first.
 
-Medium/High, first review round only: also dispatch two extra fresh reviewers in parallel — intent alignment (given only the verbatim requirement and the diff) and verification gap (behaviour changed that no test would catch; tests that exist but never run do not count as coverage). Briefs: `dispatch-round/references/review-lenses.md` (Dex 2026-12-03).
+Medium/High, first review round only: also dispatch two extra fresh reviewers in parallel — intent alignment (given only the verbatim requirement and the diff) and verification gap (behaviour changed that no test would catch; tests that exist but never run do not count as coverage). Briefs: `dispatch-round/references/review-lenses.md` (Dex 2026-12-03). Personal repos also add one CodeRabbit CLI run in the first round while the free hourly allowance lasts; it never replaces the fresh reviewer and never uses `--use-credits` (checks and fallback: dispatch-round §4-2, Dex 2026-12-07).
 
 ## Review Output Format
 
