@@ -51,6 +51,15 @@ gsd、paul、opsx 是三套公開的第三方指令集（需自行安裝）。�
 - **路線圖、milestone、phase 這一層**（gsd、paul 各一組）：主線沒有這一層。要用就整個 repo 只選一套，預設 paul。
 - opsx 要先在該 repo 跑過 `openspec init`。
 
+## aixbdd、skillevol 與主線的協調
+
+兩套都是第三方 skill 集（需自行安裝，本 repo 沒有收錄它們的檔案），只在使用者打指令時啟動；主線不主動選它們取代 `dispatch-round`、`pm-flow`／`sa-flow`／`qa-flow`。
+
+| 套件 | 指令 | 怎麼用 |
+|---|---|---|
+| [aixbdd](https://github.com/Waterball-Software-Academy/aixbdd)（Apache-2.0） | `/specify`→`/clarify-over-specs`→`/spec-by-example`→`/ui-plan`｜`/technical-research`→`/system-analysis`→`/dsl-refine`→`/tasks`→`/implement` | 整條自成一套，產物寫 `specs/plans/`、`specs/truth/`。整個 repo 只選一套需求鏈：用了它就不再跑 pm／sa-flow。`/implement` 做完會問要不要 commit，主線編排的案子改成主線複驗後才 commit；定案的驗收條件同步進 `ai/spec/<案名>/` |
+| [skillevol](https://github.com/Waterball-Software-Academy/skillevol) | `/skillevol-loop`（入口）、`/skillevol-define-evals`、`/skillevol-run-eval`、`/skillevol-run-benchmark` | 替 skill 寫測驗題（`eval/dev`、`eval/holdout`），先看到答錯再改 skill。本 repo 的 `dispatch-round/eval/` 是照它的格式寫的第一題 |
+
 ## 反饋循環（Feedback Loop）— 每次開發任務必須遵守
 
 每次撰寫或修改程式碼後，必須完成以下驗證循環，直到所有檢查通過為止：

@@ -37,7 +37,8 @@
 | [`work-item-ops/`](work-item-ops/) | 案子做完：工單留言說明、指派回負責人、改成待驗收；先預覽再寫入 | 殺青回報：這場拍完向製片回報、交回通告單 |
 | [`handoff/`](handoff/) | HANDOFF 交接檔：一句話現況、等你拍板、下一步、坑；太長或換階段就封存、開新檔；新 session 用 `@HANDOFF.md` 帶入 | 場記交班：場記表記下這場拍到哪、哪顆鏡頭 OK，隔天接著拍 |
 | [`keepwarm/`](keepwarm/) | 派背景代理或離開 1～8 小時時，定時喚醒主線，讓 prompt cache 不過期 | 待機不熄燈：收工前燈光、攝影機保持熱機 |
-| [`rules/`](rules/) | 風險分級、測試、code review、git 慣例、開發文件範本、擋住「改測試換綠燈」的 hook；`rules/bin/` 四個小工具：測試鎖 `test-lock`、AC 追溯 `ac-trace`、接線檢查 `stub-scan`、找出留下髒狀態的測試 `find-polluter` | 拍攝規範；測試鎖＝鎖定劇本；AC 追溯＝對分鏡表逐格點名；接線檢查＝確認道具不是紙糊的 |
+| [`board/`](board/) | 片場進度板：每個案子一張卡片，走到十六步的第幾步由案子資料夾算出來；每張卡可開一個終端機；流程圖視角畫出各種大小要走的路與重拍回頭線 | 通告板：每場戲拍到哪、哪場要重拍，一眼看到 |
+| [`rules/`](rules/) | 風險分級、測試、code review、git 慣例、開發文件範本、擋住「改測試換綠燈」的 hook；`rules/bin/` 五個小工具：測試計時 `test-timing`、測試鎖 `test-lock`、AC 追溯 `ac-trace`、接線檢查 `stub-scan`、找出留下髒狀態的測試 `find-polluter` | 拍攝規範；測試鎖＝鎖定劇本；AC 追溯＝對分鏡表逐格點名；接線檢查＝確認道具不是紙糊的 |
 | [web-style-recipes](https://github.com/lu791019/web-style-recipes)（另一個公開 repo） | 實驗型互動首頁的風格配方 | 美術設計的參考本 |
 
 ## 一次派工怎麼走
@@ -111,14 +112,15 @@ flowchart LR
 │   ├── scripts/build-situation-board.py
 │   └── tests/
 ├── four-agent-flow/               PM／SA／PG／QA 四代理與三份流程 skill
-├── dispatch-round/                分輪派工 skill（含 risk_paths、check_ownership、cost-scan 腳本與測試）
+├── dispatch-round/                分輪派工 skill（含 risk_paths、check_ownership、cost-scan 腳本與測試；eval/ 是 skill 自己的測驗題）
+├── board/                         片場進度板：十六步流程看板、流程圖、回顧播放（本機服務，見 board/README.md）
 ├── ux-blackbox-trial/             黑白箱試用 skill（含 scaffold、audit 腳本）
 ├── work-item-ops/                 工單收尾 skill（含 work_item.py 與測試）
 ├── handoff/                       HANDOFF 交接檔規則與範本
 ├── keepwarm/                      快取保溫 skill
 ├── LICENSE                        AGPL-3.0（適用範圍見檔頭）
 ├── NOTICE.md                      兩類內容與授權範圍
-└── rules/                         testing、code-review、git-workflow、agents 規則；開發文件範本；test-edit-guard hook；bin/（test-lock、ac-trace、stub-scan、find-polluter，含測試）
+└── rules/                         testing、code-review、git-workflow、agents 規則；開發文件範本；test-edit-guard hook；bin/（test-timing、test-lock、ac-trace、stub-scan、find-polluter，含測試）
 ```
 
 ## 怎麼裝到自己的 Claude Code
@@ -133,7 +135,7 @@ flowchart LR
 2. **四代理**：`four-agent-flow/agents/*.md` 放 `~/.claude/agents/`，`four-agent-flow/skills/*` 放 `~/.claude/skills/`。專案根目錄寫一份 `PROJECT_PROFILE.md`（技術棧、測試指令、產物放哪、名詞表）。
 3. **分輪派工、黑白箱試用、工單收尾、交接、保溫**：各自整個資料夾放 `~/.claude/skills/`。工單收尾需要 `gh` CLI 並已登入。`dispatch-round/scripts/risk_paths.py` 可以連到 `~/bin/risk-paths` 當指令用。
 4. **規則**：`rules/*.md` 放 `~/.claude/rules/common/`；`rules/templates/` 放 `~/.claude/templates/`；`rules/hooks/test-edit-guard.sh` 放 `~/.claude/hooks/`，並在 `settings.json` 掛成 PreToolUse（matcher `Write|Edit|NotebookEdit`）。需要 `jq`。
-   - 小工具：`mkdir -p ~/bin && cp rules/bin/{test-lock,ac-trace,stub-scan,find-polluter} ~/bin/ && chmod +x ~/bin/{test-lock,ac-trace,stub-scan,find-polluter}`（`~/bin` 要在 PATH 裡；需要 Python 3）。`stub-scan` 會載入同資料夾的 `test-lock`，兩個要放在一起。hook 會呼叫 `~/bin/test-lock classify` 判斷哪些是測試檔，沒裝時退回 hook 內建的判定並出聲。
+   - 小工具：`mkdir -p ~/bin && cp rules/bin/{test-timing,test-lock,ac-trace,stub-scan,find-polluter} ~/bin/ && chmod +x ~/bin/{test-timing,test-lock,ac-trace,stub-scan,find-polluter}`（`~/bin` 要在 PATH 裡；需要 Python 3）。`stub-scan` 會載入同資料夾的 `test-lock`，兩個要放在一起。hook 會呼叫 `~/bin/test-lock classify` 判斷哪些是測試檔，沒裝時退回 hook 內建的判定並出聲。
    - 測試：`cd rules/bin && uvx pytest -q tests/`，預設測 repo 內的副本；要測已安裝的版本，設環境變數 `TEST_LOCK=~/bin/test-lock`、`STUB_SCAN=~/bin/stub-scan`（`ac-trace`、`find-polluter` 的測試固定測 repo 內副本）。hook 測試：`bash rules/hooks/tests/test-edit-guard.test.sh`（測試時把 HOME 指到暫存資料夾，呼叫的是 repo 內的 `test-lock`）。
    - 幾個行為重點：`test-lock` 判斷測試檔時只看 repo 根以下的相對路徑、目錄名不分大小寫；`spec/`、`specs/` 底下的程式與 fixture 算測試，但 OpenAPI／Swagger 這類規格檔與說明文件不算（hook 沒裝 test-lock 時的備援判定也照同一套）。`ac-trace` 會逐列檢查追溯表，範圍寫法（「AC1～AC8」）不算對到。`find-polluter --error-exit 4,5` 可把測試框架「沒真的跑」的結束碼當錯誤，不誤判成乾淨。
 
