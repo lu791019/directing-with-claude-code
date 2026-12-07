@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Time a test command, log it, and say whether the suite got slow.
+
+  test-timing run --layer L1|L2 [--suite NAME] [--repo DIR] [--l1-max SEC] [--l2-ratio R] -- <command...>
+  test-timing check --layer L1|L2 [--suite NAME] [--since ISO] [--repo DIR] [--all-worktrees]
+      last record per suite in range (this worktree only unless --all-worktrees; old records without a worktree count everywhere); exit 3 if any suite is SLOW, 0 all OK, 2 no record in range
+  Usage errors and a missing --repo directory exit 64.
+  test-timing show [--repo DIR] [-n 10]
+
+Log location: inside git -> $(git rev-parse --git-common-dir)/test-timings.jsonl (shared by the
+main checkout and every worktree, never shows in git status); outside git ->
+~/.claude/logs/test-timings/<percent-encoded absolute path>.jsonl ($TEST_TIMING_LOG_DIR overrides the folder).
+"""
+import argparse
+import json
+import os
+import shlex
+import statistics
+import subprocess
+import sys
+import time
+from urllib.parse import quote
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+TAIPEI = timezone(timedelta(hours=8))
+LOG_NAME = "test-timings.jsonl"
+DEFAULT_LOG_DIR = Path.home() / ".claude" / "logs" / "test-timings"
+DEFAULT_L1_MAX = 600.0
+DEFAULT_L2_RATIO = 0.5
+BASELINE_RUNS = 3
+EXIT_NOT_FOUND = 127
+EXIT_NOT_EXECUTABLE = 126
+EXIT_INTERRUPTED = 130
+EXIT_USAGE = 64
+
+
+def git_common_dir(repo):
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True, text=True, check=True)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    return Path(out.stdout.strip())
+
+
+def git_toplevel(repo):
+    """Absolute path of the worktree that contains repo, or None outside git."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, check=True)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    return out.stdout.strip() or None
+
+
+def log_file(repo):
+    repo = Path(repo).resolve()
+    common = git_common_dir(repo)
+    if common is not None:
+        return common / LOG_NAME
+    folder = Path(os.environ.get("TEST_TIMING_LOG_DIR") or DEFAULT_LOG_DIR)
+    return folder / (quote(str(repo), safe="") + ".jsonl")
+
+
+def append_record(path, record):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def valid_record(obj):
+    seconds = obj.get("seconds") if isinstance(obj, dict) else None
+    return isinstance(seconds, (int, float)) and not isinstance(seconds, bool)
+
+
+def read_records(path):
+    if not path.exists():
+        return []
+    out = []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            obj = None
+        if valid_record(obj):
+            out.append(obj)
+        else:
+            print(f"test-timing: skipped bad line {n} in {path}", file=sys.stderr)
+    return out
+
+
+def exit_code_of(returncode):
+    return 128 - returncode if returncode < 0 else returncode
+
+
+def run_command(cmd):
+    """Return (exit_code, seconds). Ctrl-C is reported as 130, not raised."""
+    use_shell = len(cmd) == 1 and " " in cmd[0]
+    start = time.monotonic()
+    try:
+        code = exit_code_of(subprocess.run(cmd[0] if use_shell else cmd, shell=use_shell).returncode)
+    except FileNotFoundError:
+        print(f"test-timing: command not found: {cmd[0]}", file=sys.stderr)
+        code = EXIT_NOT_FOUND
+    except PermissionError:
+        print(f"test-timing: command not executable: {cmd[0]}", file=sys.stderr)
+        code = EXIT_NOT_EXECUTABLE
+    except KeyboardInterrupt:
+        print("test-timing: interrupted", file=sys.stderr)
+        code = EXIT_INTERRUPTED
+    return code, round(time.monotonic() - start, 3)
+
+
+def suite_of(record):
+    return record.get("suite") or record.get("cmd")
+
+
+def judge(layer, seconds, history, l1_max, l2_ratio, suite):
+    """Return (verdict, reason). history = earlier records, oldest first."""
+    if layer == "L1":
+        if seconds > l1_max:
+            return "SLOW", f"L1 {seconds}s > {l1_max}s"
+        return "OK", f"L1 {seconds}s <= {l1_max}s"
+    base = [r["seconds"] for r in history
+            if r.get("layer") == "L2" and suite_of(r) == suite
+            and r.get("exit_code") == 0 and r.get("verdict") != "SLOW"][-BASELINE_RUNS:]
+    if not base:
+        return "OK", f"L2 {seconds}s（沒有基準：同層同組還沒有成功紀錄）"
+    median = statistics.median(base)
+    limit = median * (1 + l2_ratio)
+    if seconds >= limit:
+        return "SLOW", f"L2 {seconds}s >= {round(limit, 3)}s（最近 {len(base)} 次成功中位數 {median}s × {1 + l2_ratio}）"
+    return "OK", f"L2 {seconds}s < {round(limit, 3)}s（最近 {len(base)} 次成功中位數 {median}s）"
+
+
+def verdict_line(verdict, reason):
+    if verdict == "SLOW":
+        return f"TEST-TIMING: SLOW {reason} → 跑 test-runtime-review"
+    return f"TEST-TIMING: OK {reason}"
+
+
+def cmd_run(args):
+    cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
+    if not cmd:
+        print("test-timing: no command given after --", file=sys.stderr)
+        return 2
+    path = log_file(args.repo)
+    history = read_records(path)
+    code, seconds = run_command(cmd)
+    cmd_text = shlex.join(cmd)
+    suite = args.suite or cmd_text
+    verdict, reason = judge(args.layer, seconds, history, args.l1_max, args.l2_ratio, suite)
+    append_record(path, {
+        "ts": datetime.now(TAIPEI).isoformat(timespec="seconds"),
+        "layer": args.layer, "cmd": cmd_text, "suite": suite,
+        "seconds": seconds, "exit_code": code, "verdict": verdict, "reason": reason,
+        "worktree": git_toplevel(Path(args.repo).resolve()),
+    })
+    line = verdict_line(verdict, reason)
+    if verdict == "SLOW":
+        print(line, file=sys.stderr, flush=True)
+    print(line, flush=True)
+    return code
+
+
+def parse_ts(text):
+    """ISO time; a value without a zone is Taipei time. Returns None when unparseable."""
+    try:
+        dt = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+    dt = dt if dt.tzinfo else dt.replace(tzinfo=TAIPEI)
+    return dt.replace(microsecond=0)
+
+
+def in_scope(record, layer, suite, since, worktree=None):
+    """worktree=None means no worktree filter; records without the field count everywhere."""
+    if record.get("layer") != layer or (suite and suite_of(record) != suite):
+        return False
+    if worktree is not None and record.get("worktree") not in (None, worktree):
+        return False
+    if since is None:
+        return True
+    ts = parse_ts(record.get("ts"))
+    return ts is not None and ts >= since
+
+
+def latest_per_suite(records):
+    latest = {}
+    for r in records:
+        latest[suite_of(r)] = r
+    return latest
+
+
+def cmd_check(args):
+    since = None
+    if args.since:
+        since = parse_ts(args.since)
+        if since is None:
+            print(f"test-timing: bad --since time: {args.since}", file=sys.stderr)
+            return EXIT_USAGE
+    path = log_file(args.repo)
+    worktree = None if args.all_worktrees else git_toplevel(Path(args.repo).resolve())
+    scoped = [r for r in read_records(path) if in_scope(r, args.layer, args.suite, since, worktree)]
+    if not scoped:
+        print(f"test-timing: no {args.layer} record in range in {path}", file=sys.stderr)
+        return 2
+    latest = latest_per_suite(scoped)
+    slow = [name for name, r in latest.items() if r.get("verdict") == "SLOW"]
+    for name, r in latest.items():
+        print(f"[{name}] {verdict_line(r.get('verdict', '?'), r.get('reason', ''))}")
+    if slow:
+        print(f"TEST-TIMING: SLOW suites: {', '.join(slow)} → 跑 test-runtime-review")
+        return 3
+    return 0
+
+
+def worktree_label(record):
+    wt = record.get("worktree")
+    return (Path(wt).name if wt else "-")[:16]
+
+
+def cmd_show(args):
+    path = log_file(args.repo)
+    recs = read_records(path)
+    if not recs:
+        print(f"test-timing: no record in {path}", file=sys.stderr)
+        return 2
+    print("ts                         layer  seconds   exit  verdict  worktree          suite")
+    for r in recs[-args.n:]:
+        print(f"{r.get('ts', '?'):<26} {r.get('layer', '?'):<6} {r.get('seconds', 0):>8}  "
+              f"{r.get('exit_code', '?'):>4}  {r.get('verdict', '?'):<7}  {worktree_label(r):<16}  {suite_of(r) or '?'}")
+    return 0
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        print(f"{self.prog}: error: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def build_parser():
+    p = Parser(prog="test-timing")
+    sub = p.add_subparsers(dest="action", required=True)
+    run = sub.add_parser("run")
+    run.add_argument("--layer", choices=["L1", "L2"], required=True)
+    run.add_argument("--suite", default=None, help="baseline group key (default: the command string)")
+    run.add_argument("--repo", type=Path, default=None)
+    run.add_argument("--l1-max", type=float, default=DEFAULT_L1_MAX)
+    run.add_argument("--l2-ratio", type=float, default=DEFAULT_L2_RATIO)
+    run.add_argument("cmd", nargs=argparse.REMAINDER)
+    check = sub.add_parser("check")
+    check.add_argument("--layer", choices=["L1", "L2"], required=True)
+    check.add_argument("--suite", default=None)
+    check.add_argument("--since", default=None, help="ISO time; no zone = +08:00")
+    check.add_argument("--repo", type=Path, default=None)
+    check.add_argument("--all-worktrees", action="store_true", help="include records from every worktree")
+    show = sub.add_parser("show")
+    show.add_argument("--repo", type=Path, default=None)
+    show.add_argument("-n", type=int, default=10)
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    args.repo = args.repo or Path.cwd()
+    if not args.repo.is_dir():
+        print(f"test-timing: --repo is not a directory: {args.repo}", file=sys.stderr)
+        return EXIT_USAGE
+    actions = {"run": cmd_run, "check": cmd_check, "show": cmd_show}
+    return actions[args.action](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
