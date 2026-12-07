@@ -1,0 +1,12 @@
+# 弄壞：重複判斷 < 改成 <=
+FAILED (failures=1)
+FAIL: test_exactly_60_seconds_is_not_duplicate (tests.test_report.IsDuplicateTest.test_exactly_60_seconds_is_not_duplicate)
+# 弄壞：拿掉內容跳脫
+FAILED (failures=1)
+FAIL: test_html_in_content_is_escaped (tests.test_report_http.ReportHttpTest.test_html_in_content_is_escaped)
+# 弄壞：首頁少列一個場次
+FAILED (failures=2)
+FAIL: test_home_lists_every_show (tests.test_home.HomeTest.test_home_lists_every_show)
+FAIL: test_home_still_lists_every_show (tests.test_report_http.ReportHttpTest.test_home_still_lists_every_show)
+# 還原
+OK

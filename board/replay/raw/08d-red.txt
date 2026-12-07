@@ -1,0 +1,6 @@
+$ python3 -m unittest
+FAIL: test_duplicate_message_names_the_earlier_report_id (tests.test_report.SubmitTest.test_duplicate_message_names_the_earlier_report_id)
+FAIL: test_duplicate_page_shows_earlier_report_id (tests.test_report_http.ReportHttpTest.test_duplicate_page_shows_earlier_report_id)
+FAIL: test_success_page_says_no_individual_reply (tests.test_report_http.ReportHttpTest.test_success_page_says_no_individual_reply)
+Ran 44 tests in 11.704s
+FAILED (failures=3)

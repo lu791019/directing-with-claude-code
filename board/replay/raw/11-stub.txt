@@ -1,0 +1,4 @@
+$ stub-scan --base main
+STUB-SCAN: STUB app/store.py:20             return []
+STUB-SCAN: 1 筆待裁決（STUB 1／ORPHAN 0／MISSING 0）
+exit 3

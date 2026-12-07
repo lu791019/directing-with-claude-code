@@ -1,0 +1,3 @@
+$ test-lock unlock <封條>
+TEST-LOCK: OK 4 個測試檔沒有變動，已解鎖
+exit 0

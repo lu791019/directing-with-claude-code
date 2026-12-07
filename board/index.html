@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>導演開發流・片場進度板</title>
+<style>
+  :root { --deep:#0F0B08; --bar:#1b1510; --line:#3a2c20; --flame:#B45309; --gold:#F0B45E; --paper:#FAF6EF; --ink:#2A1F17; --dust:#a89a8a; --bad:#e2574c; --ok:#6fbf73; }
+  * { box-sizing: border-box; }
+  body { margin:0; height:100vh; display:flex; flex-direction:column; background:var(--deep); color:var(--paper); font:17px/1.5 "Noto Sans TC","PingFang TC",sans-serif; }
+  .top { display:flex; align-items:center; gap:20px; padding:14px 22px; border-bottom:1px solid var(--line); }
+  h1 { margin:0; font:900 22px/1.15 "Noto Serif TC",serif; letter-spacing:.06em; white-space:nowrap; }
+  .seg { display:flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .top .seg:first-of-type { margin-left:auto; }
+  .seg button { background:none; border:0; color:var(--dust); padding:7px 14px; font:inherit; cursor:pointer; }
+  .seg button.on { background:var(--gold); color:var(--deep); font-weight:700; }
+  label.sw { display:flex; align-items:center; gap:8px; color:var(--gold); cursor:pointer; }
+  #crew { display:flex; gap:8px; padding:10px 22px; overflow-x:auto; border-bottom:1px solid var(--line); white-space:nowrap; }
+  #crew span { padding:4px 10px; border:1px solid var(--line); border-radius:999px; color:var(--dust); font-size:13px; }
+  #crew b { color:var(--paper); margin-right:6px; }
+  main { flex:1; display:grid; grid-template-columns:minmax(0,1fr) 400px; min-height:0; }
+  .stage { position:relative; display:flex; flex-direction:column; min-width:0; min-height:0; }
+  .vf { position:absolute; width:26px; height:26px; border:3px solid var(--gold); pointer-events:none; z-index:2; opacity:.8; }
+  .vf.a { left:8px; top:6px; border-right:0; border-bottom:0; } .vf.b { right:8px; top:6px; border-left:0; border-bottom:0; }
+  .vf.c { left:8px; bottom:6px; border-right:0; border-top:0; } .vf.d { right:8px; bottom:6px; border-left:0; border-top:0; }
+  #rec { color:var(--bad); font:700 15px "JetBrains Mono",monospace; letter-spacing:.2em; animation:blink 1.2s steps(2) infinite; white-space:nowrap; }
+  #tc { color:var(--gold); font:700 14px "JetBrains Mono",monospace; letter-spacing:.1em; white-space:nowrap; }
+  @keyframes blink { 50% { opacity:.25; } }
+  #flow { text-decoration:none; }
+  #help, #ptog, #flow { background:none; border:1px solid var(--line); border-radius:8px; color:var(--gold); padding:7px 12px; font:inherit; cursor:pointer; white-space:nowrap; }
+  #guide { display:flex; align-items:center; gap:10px; padding:10px 22px; border-bottom:1px solid var(--line); background:var(--bar); font-size:15px; }
+  #guide[hidden] { display:none; }
+  #guide ol { display:flex; gap:22px; margin:0; padding:0; list-style:none; flex:1; flex-wrap:wrap; }
+  #guide li b { display:inline-block; min-width:22px; height:22px; line-height:22px; text-align:center; margin-right:8px; background:var(--gold); color:var(--deep); border-radius:6px; font:700 13px "JetBrains Mono",monospace; }
+  #guide button { background:none; border:0; color:var(--dust); font:inherit; cursor:pointer; }
+  #acts { display:grid; grid-template-columns:repeat(16,minmax(0,1fr)); gap:4px; padding:8px 22px 0; }
+  .ac { min-width:0; padding:5px 9px; border:1px solid var(--line); border-bottom:3px solid var(--line); border-radius:6px 6px 0 0; color:var(--dust); }
+  .ac b { display:block; font-size:16px; } .ac span { display:block; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ac.on { border-color:var(--gold); background:var(--bar); color:var(--gold); }
+  body.big .ac b { font-size:20px; } body.big .ac span { font-size:15px; }
+  .dir { margin-left:6px; padding:0 5px; border:1px solid var(--gold); border-radius:4px; color:var(--gold); font:700 11px/1.5 "Noto Sans TC",sans-serif; text-decoration:none; white-space:nowrap; }
+  .mc.at .dir { color:var(--deep); border-color:var(--deep); }
+  body.replaying #map { display:none; } body.replaying #acts { padding-bottom:8px; border-bottom:1px solid var(--line); }
+  #tally { display:none; gap:18px; color:var(--dust); font-size:15px; white-space:nowrap; } body.replaying #tally { display:flex; }
+  #tally b { margin-left:6px; color:var(--gold); font:700 20px "JetBrains Mono",monospace; }
+  body.big #tally { margin-left:auto; font-size:20px; } body.big #tally b { font-size:30px; }
+  #rpsay { display:flex; align-items:baseline; gap:14px; padding:12px 22px; border-bottom:1px solid #16222a; font-size:20px; line-height:1.5; color:#e6fff1; }
+  #rpsay[hidden] { display:none; }
+  #rpsay b { flex:none; padding:0 10px; border-radius:4px; background:var(--gold); color:#111; font-size:.8em; }
+  #rpsay span { animation:rpin .3s both; }
+  body.big #rpsay { font-size:27px; padding:14px 22px; }
+  #rphead .ff { color:var(--gold); }
+  #rpend { position:absolute; inset:10px; z-index:3; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5vh; background:#0b0f13f7; border:2px solid var(--gold); border-radius:10px; color:#e6fff1; animation:rpin .3s both; }
+  #rpend h3 { margin:0; font-size:min(44px,5vh); letter-spacing:.3em; color:var(--gold); } #rpend p { margin:0; font-size:min(28px,3.4vh); }
+  #rpend ul { display:flex; gap:8vw; margin:0; padding:0; list-style:none; text-align:center; font-size:min(28px,3.4vh); }
+  #rpend li b { display:block; font:700 min(170px,18vh)/1.1 "JetBrains Mono",monospace; color:var(--gold); }
+  body.nopanel main { grid-template-columns:minmax(0,1fr); } body.nopanel #panel { display:none; }
+  #ptog.on { background:var(--gold); color:var(--deep); font-weight:700; }
+  #rphead .ak { border:1px solid var(--gold); border-radius:4px; padding:0 8px; color:var(--gold); }
+  #map { display:flex; gap:4px; padding:4px 22px 8px; border-bottom:1px solid var(--line); }
+  .mc { flex:1; min-width:0; padding:5px 7px; border:1px solid var(--line); border-radius:6px; cursor:pointer; font-size:12px; line-height:1.25; color:var(--dust); }
+  .mc b { display:block; font:700 12px "JetBrains Mono",monospace; }
+  .mc span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .mc .dots { display:flex; gap:3px; height:8px; margin-top:4px; }
+  .mc .dots i { width:8px; height:8px; background:var(--dust); } .mc .dots i.me { background:var(--flame); outline:2px solid var(--gold); }
+  .mc.off { opacity:.3; } .mc.done { border-color:var(--ok); color:var(--ok); }
+  .mc.at { background:var(--gold); color:var(--deep); border-color:var(--gold); font-weight:700; } .mc.on { outline:2px solid var(--gold); outline-offset:1px; }
+  #board.wide { gap:8px; scroll-snap-type:none; }
+  #board.wide .col { flex:1 1 0; min-width:0; }
+  #board.wide .col header { padding:8px; min-height:92px; } #board.wide .col header b { font-size:14px; } #board.wide .col header i { font-size:13px; }
+  #board.wide .col header em, #board.wide .card .s, #board.wide .card .p { display:none; }
+  #board.wide .cards { padding:6px; } #board.wide .card { padding:8px; } #board.wide .card .t { font-size:14px; } #board.wide .card .m { font-size:11px; }
+  body.docked #crew { display:none; }
+  body.docked .col header { min-height:0; } body.docked .col header em { display:none; }
+  #dock { flex:none; height:52%; display:flex; flex-direction:column; border-top:2px solid var(--gold); background:#06090c; min-height:0; }
+  #rp { flex:none; height:42%; display:flex; flex-direction:column; border-top:2px solid var(--gold); background:#06090c; min-height:0; }
+  #rp[hidden] { display:none; }
+  #rp .tag { color:var(--gold); font-weight:700; white-space:nowrap; }
+  #rphead { display:flex; align-items:center; gap:12px; font-size:15px; color:#e6fff1; white-space:nowrap; overflow:hidden; }
+  #rphead .sc { font-family:"JetBrains Mono",monospace; color:var(--gold); }
+  #rphead .rt, #rphead .st { background:var(--bad); color:#fff; border-radius:4px; padding:1px 8px; }
+  #rphead .st { background:none; border:1px solid var(--bad); color:#ffb4ab; }
+  #rphead .ok { color:#9cffc7; }
+  #rpbar { height:3px; background:#16222a; } #rpbar i { display:block; height:100%; width:0; background:var(--gold); transition:width .4s; }
+  #rpway { display:flex; gap:18px; padding:9px 22px; border-bottom:1px solid #16222a; font-size:15px; color:#cfe9dc; min-height:42px; }
+  #rpway > div { flex:1 1 0; min-width:0; } #rpway > div:last-child { flex:0 1 auto; margin-left:auto; text-align:right; }
+  #rpway span { display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:6px 10px; } #rpway > div:last-child span { justify-content:flex-end; }
+  #rpway b { color:var(--gold); white-space:nowrap; } #rpway .sc { font-family:"JetBrains Mono",monospace; color:var(--gold); }
+  #rpway small { font-size:13px; color:var(--dust); } #rpway em, #rpway i { font-style:normal; } #rpway u { text-decoration:none; color:var(--dust); }
+  #rpway .back b { background:var(--bad); color:#fff; border-radius:4px; padding:1px 8px; } #rpway .back em { color:#ffb4ab; } #rpway .back .sc { color:#ffb4ab; }
+  #board { position:relative; }
+  #rparc { position:absolute; left:0; top:0; pointer-events:none; overflow:visible; }
+  #rparc path { fill:none; stroke:var(--bad); stroke-width:3; stroke-dasharray:8 6; } #rparc marker path { fill:var(--bad); stroke:none; } #rparc text { fill:#ffb4ab; font-size:15px; font-weight:700; }
+  .col.rpnext { outline:2px dashed var(--gold) !important; outline-offset:2px; } .col.rpback { outline:3px dashed var(--bad) !important; outline-offset:2px; } .col.rpfrom { outline:3px solid var(--bad) !important; outline-offset:2px; }
+  #rpway .next { margin:0; }
+  .col.rpnext header::before, .col.rpback header::before { content:"下一步"; display:block; font-size:12px; font-weight:700; color:var(--gold); }
+  .col.rpback header::before { content:"↩ 退回這裡"; color:#ffb4ab; }
+  #rpout { flex:1; min-height:0; overflow:auto; padding:12px 22px; font:15px/1.6 "JetBrains Mono",Menlo,monospace; color:#cfe9dc; white-space:pre-wrap; }
+  #rpout .cmd { color:#fff; } #rpout .bad { color:#ff9d93; } #rpout .good { color:#9cffc7; } #rpout .note { color:var(--gold); }
+  body.replaying #crew { display:none; }
+  body.replaying .card .m, body.replaying .card .bar, body.replaying .card .p { display:none; }
+  body.replaying .col header { min-height:0; } body.replaying .col header em { display:none; }
+  body.big main { grid-template-columns:minmax(0,1fr); } body.big #panel, body.big #rp .dockbar button, body.big .top > :not(#rec):not(h1):not(#tc):not(#tally) { display:none; }
+  body.big #rphead { font-size:22px; } body.big #rp .tag { font-size:16px; } body.big #rpway { font-size:21px; min-height:74px; } body.big #rpway small { font-size:16px; } body.big #rpway .next { font-size:21px; } body.big #rpout { font-size:19px; }
+  body.big #rp { height:50%; }
+  #rpstop { position:absolute; top:10px; bottom:10px; width:47%; box-sizing:border-box; padding:min(16px,1.4vh) 22px; background:#0b0f13f2; border:2px solid var(--bad); border-radius:10px; box-shadow:0 0 0 9999px #0006; overflow:hidden; color:#e6fff1; animation:rpin .25s both; }
+  #rpstop.r { right:10px; } #rpstop.l { left:10px; }
+  @keyframes rpin { from { opacity:0; transform:translateY(8px); } }
+  #rpstop h3 { margin:0 0 min(12px,1vh); font-size:20px; display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; } #rpstop h3 b { background:var(--bad); color:#fff; border-radius:4px; padding:2px 10px; }
+  #rpstop h3 .sc { font-family:"JetBrains Mono",monospace; color:#ffb4ab; } #rpstop h3 small { font-size:14px; color:var(--dust); font-weight:400; }
+  #rpstop dl { display:grid; grid-template-columns:auto 1fr; gap:min(14px,1.2vh) 18px; margin:0; font-size:min(19px,2.4vh); line-height:1.4; }
+  #rpstop dt { color:var(--gold); font-weight:700; white-space:nowrap; } #rpstop dd { margin:0; } #rpstop ul { margin:0; padding-left:1.1em; } #rpstop em { font-style:normal; color:#9cffc7; }
+  body.big #rpstop dl { font-size:min(23px,2.4vh); } body.big #rpstop h3 { font-size:min(24px,2.8vh); }
+  #rpstart { background:var(--gold); color:#111; border:0; border-radius:6px; padding:5px 12px; font:inherit; font-weight:700; cursor:pointer; }
+  body.replaying #rpstart { display:none; }
+  #dock[hidden] { display:none; } #dock.fold { height:auto; } #dock.fold #xterm { display:none; }
+  .dockbar { display:flex; align-items:center; gap:10px; padding:6px 22px; background:var(--bar); font-size:13px; color:var(--dust); }
+  #tabs { display:flex; gap:6px; overflow-x:auto; }
+  #tabs button, .dockbar > button { background:none; border:1px solid var(--line); border-radius:6px; color:inherit; padding:4px 10px; font:inherit; cursor:pointer; white-space:nowrap; }
+  #tabs button.on { background:var(--gold); color:var(--deep); border-color:var(--gold); font-weight:700; }
+  .dockbar .sp { flex:1; }
+  #xterm { flex:1; min-height:0; padding:6px 0 0 14px; overflow:hidden; }
+  .next { margin:0 0 12px; padding:10px 12px; border-left:4px solid var(--gold); background:var(--bar); color:inherit; font-size:14px; }
+  #board { flex:1; min-height:0; display:flex; gap:16px; padding:18px 22px 26px; overflow:auto; scroll-snap-type:x proximity; scroll-padding:22px; }
+  .col { flex:0 0 max(250px, calc((100% - 5 * 16px) / 5.5)); scroll-snap-align:start; display:flex; flex-direction:column; background:var(--bar); border:1px solid var(--line); border-radius:12px; }
+  .col.off { opacity:.32; }
+  .col.on { border-color:var(--gold); }
+  .col header { padding:14px 16px; border-bottom:1px solid var(--line); cursor:pointer; min-height:128px; }
+  .n { display:inline-block; min-width:24px; height:24px; line-height:24px; text-align:center; border-radius:6px; background:var(--flame); color:#fff; font:700 13px "JetBrains Mono",monospace; margin-right:8px; }
+  .col header b { font-size:20px; }
+  .col header i { display:block; font:700 18px "Noto Serif TC",serif; color:var(--gold); font-style:normal; margin-top:4px; }
+  .col header em { display:block; font-style:normal; font-size:14px; color:var(--dust); margin-top:4px; }
+  .ent { display:inline-block; margin-top:6px; padding:1px 8px; border:1px solid var(--gold); border-radius:6px; color:var(--gold); font-size:12px; }
+  .cards { flex:1; padding:14px; display:flex; flex-direction:column; gap:10px; min-height:120px; }
+  .card { background:var(--paper); color:var(--ink); border-radius:8px; padding:14px 16px; cursor:grab; border:2px solid transparent; box-shadow:0 6px 16px rgba(0,0,0,.4); }
+  .card.sel { border-color:var(--gold); }
+  .card .p { font-size:14px; font-weight:700; color:var(--flame); letter-spacing:.06em; }
+  .card .t { font:900 21px "Noto Serif TC",serif; }
+  .card .s { font-size:14px; color:#7a6a5a; }
+  .card .m { margin-top:8px; font-size:14px; }
+  .card .m.wait { color:var(--flame); }
+  .card .m.ready { color:#2e7d32; }
+  .card.bounce { animation:shake .45s; border-color:var(--bad); }
+  @keyframes shake { 20%{transform:translateX(-9px)} 40%{transform:translateX(8px)} 60%{transform:translateX(-5px)} 80%{transform:translateX(3px)} }
+  #panel { border-left:1px solid var(--line); padding:20px 22px; overflow:auto; }
+  #panel h2 { margin:0 0 14px; font:900 22px "Noto Serif TC",serif; }
+  #panel h2 small { display:block; margin:4px 0 0 32px; color:var(--gold); font-size:17px; }
+  dl { margin:0; }
+  dt { color:var(--dust); font-size:13px; margin-top:12px; }
+  dd { margin:2px 0 0; }
+  .film { display:block; color:var(--gold); font-family:"Noto Serif TC",serif; }
+  .act { margin-top:22px; padding-top:16px; border-top:1px solid var(--line); }
+  .act h3 { margin:0; font-size:17px; }
+  .act p { margin:2px 0 12px; color:var(--dust); font-size:12px; }
+  .act button { display:block; width:100%; margin-top:8px; padding:10px 12px; border-radius:8px; border:0; background:var(--gold); color:var(--deep); font:700 14px inherit; cursor:pointer; text-align:left; }
+  .act button.ghost { background:none; border:1px solid var(--line); color:var(--paper); font-weight:400; }
+  #mode { color:var(--dust); font-size:13px; }
+  #add { background:var(--gold); color:var(--deep); border:0; border-radius:8px; padding:7px 16px; font:700 14px inherit; cursor:pointer; }
+  .term { margin-left:8px; color:#2e7d32; font-weight:400; }
+  .hint { color:var(--dust); font-size:13px; margin:8px 0 0; }
+  .act select, form select, form input, form textarea { width:100%; margin-top:8px; padding:9px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bar); color:var(--paper); font:inherit; }
+  form label { display:block; margin-top:12px; color:var(--dust); font-size:12px; }
+  #toast { position:fixed; left:50%; bottom:28px; transform:translate(-50%,20px); opacity:0; transition:.2s; padding:12px 22px; border-radius:10px; background:var(--bar); border:1px solid var(--gold); font-weight:700; pointer-events:none; max-width:80vw; }
+  #toast.show { opacity:1; transform:translate(-50%,0); }
+  #toast.bad { border-color:var(--bad); color:#ffd9d5; }
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=JetBrains+Mono:wght@400;700&display=swap">
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="themes.css">
+</head>
+<body>
+  <div class="top">
+    <span id="rec">● REC</span>
+    <h1>片場<br>進度板</h1>
+    <span id="tc"></span>
+    <span id="tally"></span>
+    <span id="mode"></span>
+    <button id="add" data-form="1" hidden>新案子</button>
+    <button id="rpstart" data-rp="start">▶ 回顧</button>
+    <label class="sw"><input type="checkbox" id="ent">企業導入條件</label>
+    <div class="seg"><button data-zoom="near">近景</button><button data-zoom="wide">全景</button></div>
+    <a id="flow" href="explore/flow.html" onclick="this.href='explore/flow.html?case='+encodeURIComponent(state.sel||'')">流程圖</a>
+    <select id="theme"><option value="set">片場監看</option><option value="warm">暖色電影院</option><option value="neon">霓虹夜戲</option><option value="pixel">像素片場</option><option value="monitor">導演監看螢幕</option><option value="poster">剪紙海報</option></select>
+    <div class="seg">
+      <button data-lang="eng">工程</button><button data-lang="both">對照</button><button data-lang="film">電影</button>
+    </div>
+    <button id="ptog" data-panel="1">說明欄</button>
+    <button id="help" data-guide="1">？怎麼用</button>
+  </div>
+  <div id="guide" hidden></div>
+  <div id="crew"></div>
+  <div id="acts"></div>
+  <div id="map"></div>
+  <main>
+    <div class="stage">
+      <i class="vf a"></i><i class="vf b"></i><i class="vf c"></i><i class="vf d"></i>
+      <div id="board"></div>
+      <div id="dock" hidden>
+        <div class="dockbar"><div id="tabs"></div><span class="sp"></span><span>看板送的指令只會填進來，你按 Enter 才執行</span><button data-dock="fold">收合</button><button data-dock="close">結束這個終端機</button></div>
+        <div id="xterm"></div>
+      </div>
+      <div id="rp" hidden>
+        <div class="dockbar"><span class="tag">回顧｜12/3 一次真實執行的紀錄</span><div id="rphead"></div><span class="sp"></span><button data-rp="prev">‹</button><button id="rppause" data-rp="toggle">暫停</button><button data-rp="next">›</button><button data-rp="stop">結束</button></div>
+        <div id="rpbar"><i></i></div>
+        <div id="rpsay" hidden><b>導演</b><span></span></div>
+        <div id="rpway"></div>
+        <div id="rpout"></div>
+      </div>
+    </div>
+    <aside id="panel"></aside>
+  </main>
+  <div id="toast"></div>
+  <script src="data.js"></script>
+  <script src="vendor/xterm.js"></script>
+  <script src="logic.js"></script>
+  <script src="term.js"></script>
+  <script src="replay-data.js"></script>
+  <script src="replay-script.js"></script>
+  <script src="app.js"></script>
+  <script src="replay.js"></script>
+</body>
+</html>

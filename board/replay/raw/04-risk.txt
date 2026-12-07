@@ -1,0 +1,3 @@
+$ risk-paths --files app/site.py app/report.py app/store.py
+risk-paths：找不到 REVIEW.md（範本見 ~/.claude/templates/REVIEW.md）
+exit 2

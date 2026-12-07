@@ -1,0 +1,9 @@
+$ test-lock unlock <封條>
+TEST-LOCK: OK 4 個測試檔沒有變動，已解鎖
+$ python3 -m unittest
+OK
+# 弄壞：拿掉「站方不會個別回覆」
+FAIL: test_success_page_says_no_individual_reply
+FAILED (failures=1)
+# 還原
+OK

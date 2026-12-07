@@ -1,0 +1,3 @@
+$ ac-trace --plan implementation_plan.md --task task.md
+AC-TRACE: ERROR plan 找不到追溯表（表頭第一欄 AC，另有 task 欄與測試欄）
+exit 2
