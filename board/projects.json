@@ -1,6 +1,4 @@
 [
-  { "name": "練功房", "path": "~/channel-learn" },
-  { "name": "散場誌", "path": "~/social-media-product" },
-  { "name": "白日夢人生導演", "path": "~/career-checkup" },
-  { "name": "Demo Match", "path": "~/audition-workshop" }
+  { "name": "練功房", "path": "~/your-repo-a" },
+  { "name": "散場誌", "path": "~/your-repo-b" }
 ]

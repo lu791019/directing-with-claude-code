@@ -87,7 +87,7 @@ const RETAKE_FROM = [11, 12, 14];
 const RETAKE_TO = 10;
 
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
-// 案名取自各專案的案子資料夾與交接檔；所在步驟除 Demo Match 外是展示用的大約位置。
+// 展示用的卡片：案名與所在步驟都是示意。
 const seed = (id, prod, title, size, at, extraDone = []) => ({
   id, prod, title, size, at,
   done: SIZES[size].steps.filter((s) => s < at).concat(extraDone),
@@ -97,9 +97,9 @@ const seed = (id, prod, title, size, at, extraDone = []) => ({
 const CARDS = [
   seed('c1', '練功房', 'AI 對練', 'big', 8, [8]),
   seed('c2', '練功房', '提問送出空白內容', 'bug', 10, [10]),
-  seed('c3', '散場誌', '資安修補', 'bug', 12),
+  seed('c3', '散場誌', '場次時間顯示錯誤', 'bug', 12),
   seed('c4', '散場誌', '使用者回報表單', 'mid', 3),
-  seed('c5', 'Demo Match', '作品頁最小可用版', 'big', 5),
-  seed('c6', '白日夢人生導演', '滑卡改版', 'mid', 16),
+  seed('c5', '散場誌', '作品頁最小可用版', 'big', 5),
+  seed('c6', '練功房', '滑卡改版', 'mid', 16),
   seed('c7', '練功房', '上線公告', 'cxo', 2),
 ];
