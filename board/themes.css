@@ -1,0 +1,121 @@
+/* 四個探索方向。只換皮，不動看板的行為。?theme=neon|pixel|monitor|poster */
+
+.bar { height:6px; margin-top:8px; background:rgba(0,0,0,.14); }
+.bar i { display:block; height:100%; background:var(--flame); }
+#theme { background:none; color:var(--dust); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font:inherit; }
+
+/* A 霓虹夜戲：《Drive》(2011)、《Hotline Miami》(2012)。深紫近黑，只用熱粉紅與青，濕地面有倒影。 */
+[data-theme=neon] { --deep:#0e0618; --bar:#170a29; --line:#3a1c5c; --flame:#22e3ff; --gold:#ff2e88; --paper:#1d0f33; --ink:#f6eaff; --dust:#a48cc4; --bad:#ff2e88; }
+[data-theme=neon] h1 { color:#ff2e88; font-style:italic; letter-spacing:.14em; text-shadow:0 0 6px #ff2e88, 0 0 26px #ff2e88aa; }
+[data-theme=neon] .col { border-color:#3a1c5c; background:linear-gradient(180deg,#170a29 0%,#0e0618 100%); }
+[data-theme=neon] .col header b { text-shadow:0 0 12px #22e3ff88; }
+[data-theme=neon] .n { background:none; color:#22e3ff; border:1.5px solid #22e3ff; box-shadow:0 0 10px #22e3ff88, inset 0 0 8px #22e3ff44; }
+[data-theme=neon] .card { border:1.5px solid #ff2e88; box-shadow:0 0 14px #ff2e8866, inset 0 0 18px #ff2e8818; }
+[data-theme=neon] .card.sel { border-color:#22e3ff; box-shadow:0 0 18px #22e3ffaa, inset 0 0 18px #22e3ff22; }
+[data-theme=neon] .cards .card:last-child { -webkit-box-reflect:below 6px linear-gradient(transparent 55%, rgba(255,255,255,.22)); }
+[data-theme=neon] .card .s { color:#a48cc4; }
+[data-theme=neon] .card .m.ready, [data-theme=neon] .term { color:#22e3ff; }
+[data-theme=neon] .card .m.wait, [data-theme=neon] .card .p { color:#ff7ab8; }
+[data-theme=neon] .bar { background:#ffffff14; } [data-theme=neon] .bar i { box-shadow:0 0 8px #22e3ff; }
+[data-theme=neon] .film, [data-theme=neon] .col header i { color:#ff2e88; }
+
+/* B 像素片場：SNK《KOF '98》(1998)、MINTROCKET《Dave the Diver》(2023)。對齊像素格、硬邊硬影、一格一格跳。色票 Sweetie 16（GrafxKid）。 */
+[data-theme=pixel] { --deep:#1a1c2c; --bar:#333c57; --line:#566c86; --flame:#ef7d57; --gold:#ffcd75; --paper:#f4f4f4; --ink:#1a1c2c; --dust:#94b0c2; --bad:#b13e53; }
+[data-theme=pixel] body, [data-theme=pixel] { background-image:linear-gradient(#29366f55 2px, transparent 2px), linear-gradient(90deg, #29366f55 2px, transparent 2px); background-size:16px 16px; }
+[data-theme=pixel] * { border-radius:0 !important; }
+[data-theme=pixel] h1, [data-theme=pixel] .n, [data-theme=pixel] #mode { font-family:'Silkscreen','Press Start 2P',monospace; }
+[data-theme=pixel] h1 { color:#ffcd75; text-shadow:4px 4px 0 #b13e53; letter-spacing:.1em; }
+[data-theme=pixel] .col { border:4px solid #1a1c2c; box-shadow:6px 6px 0 #0d0e17; }
+[data-theme=pixel] .col header { border-bottom:4px solid #1a1c2c; }
+[data-theme=pixel] .n { background:#b13e53; box-shadow:2px 2px 0 #1a1c2c; }
+[data-theme=pixel] .card { border:4px solid #1a1c2c; box-shadow:6px 6px 0 #1a1c2c; }
+[data-theme=pixel] .card.sel { border-color:#1a1c2c; box-shadow:6px 6px 0 #ef7d57; transform:translate(-2px,-2px); }
+[data-theme=pixel] .card.bounce { animation:shake .4s steps(4); }
+[data-theme=pixel] .bar { height:12px; background:#94b0c2; border:2px solid #1a1c2c; }
+[data-theme=pixel] .bar i { background:repeating-linear-gradient(90deg,#38b764 0 8px,#257179 8px 10px); }
+[data-theme=pixel] .act button, [data-theme=pixel] #add, [data-theme=pixel] .seg { border:4px solid #1a1c2c; box-shadow:4px 4px 0 #0d0e17; }
+[data-theme=pixel] #toast { border:4px solid #ffcd75; box-shadow:6px 6px 0 #0d0e17; transition:none; }
+[data-theme=pixel] #crew span { border:2px solid #566c86; }
+
+/* C 導演監看螢幕：Rosa Menkman《Glitch Studies Manifesto》(2010)。平常乾淨，只有被擋下那一拍才崩。 */
+[data-theme=monitor] { --deep:#040706; --bar:#0a1210; --line:#1d3a2f; --flame:#ff3b3b; --gold:#9cffc7; --paper:#0c1814; --ink:#dcffe9; --dust:#6f9a86; --bad:#ff3b3b; }
+[data-theme=monitor] body, [data-theme=monitor] { font-family:'JetBrains Mono','Noto Sans TC',monospace; }
+[data-theme=monitor] body::after { content:''; position:fixed; inset:0; pointer-events:none; background:repeating-linear-gradient(180deg, transparent 0 3px, #00000055 3px 4px); }
+[data-theme=monitor] h1 { font-family:inherit; letter-spacing:.3em; color:#dcffe9; }
+[data-theme=monitor] h1::before { content:'● REC  '; color:#ff3b3b; animation:blink 1.2s steps(2) infinite; }
+[data-theme=monitor] h1::after { content:'   SC 16 / TK 03   TC 01:12:05:14'; color:#6f9a86; font-size:14px; letter-spacing:.12em; }
+@keyframes blink { 50% { opacity:.15; } }
+[data-theme=monitor] * { border-radius:0 !important; }
+[data-theme=monitor] .col { background:#0a121088; }
+[data-theme=monitor] .n { background:none; color:#9cffc7; border:1px solid #9cffc7; }
+[data-theme=monitor] .card { border:1px solid #2f5a48; box-shadow:none;
+  background:linear-gradient(#9cffc7,#9cffc7) 0 0/14px 2px no-repeat, linear-gradient(#9cffc7,#9cffc7) 0 0/2px 14px no-repeat,
+             linear-gradient(#9cffc7,#9cffc7) 100% 100%/14px 2px no-repeat, linear-gradient(#9cffc7,#9cffc7) 100% 100%/2px 14px no-repeat, #0c1814; }
+[data-theme=monitor] .card.sel { border-color:#9cffc7; }
+[data-theme=monitor] .card .s { color:#6f9a86; } [data-theme=monitor] .card .p, [data-theme=monitor] .card .m.wait { color:#ffb347; }
+[data-theme=monitor] .card .m.ready, [data-theme=monitor] .term { color:#9cffc7; }
+[data-theme=monitor] .card .t { font-family:inherit; }
+[data-theme=monitor] .card.bounce { animation:glitch .5s steps(2) 1; border-color:#ff3b3b; }
+@keyframes glitch {
+  0% { clip-path:inset(0 0 62% 0); transform:translateX(-14px); text-shadow:3px 0 #ff3b3b, -3px 0 #22e3ff; }
+  25% { clip-path:inset(38% 0 30% 0); transform:translateX(12px); }
+  50% { clip-path:inset(70% 0 0 0); transform:translateX(-8px); text-shadow:-3px 0 #ff3b3b, 3px 0 #22e3ff; }
+  75% { clip-path:inset(10% 0 55% 0); transform:translateX(6px); }
+  100% { clip-path:none; transform:none; text-shadow:none; }
+}
+[data-theme=monitor] .bar { background:#1d3a2f; } [data-theme=monitor] .bar i { background:#9cffc7; }
+[data-theme=monitor] .film, [data-theme=monitor] .col header i { font-family:inherit; }
+
+/* D 剪紙海報：Saul Bass《迷魂記》海報 (1958)、《桃色血案》海報 (1959)。橘紅、黑、米白三色，手剪的不規則邊。 */
+[data-theme=poster] { --deep:#e4472a; --bar:#111111; --line:#111111; --flame:#e4472a; --gold:#f4e6c6; --paper:#f4e6c6; --ink:#111111; --dust:#c9bda2; --bad:#111111; }
+[data-theme=poster] .top, [data-theme=poster] #crew, [data-theme=poster] #panel { background:#111; }
+[data-theme=poster] * { border-radius:0 !important; }
+[data-theme=poster] h1 { font-weight:900; font-size:30px; letter-spacing:.2em; transform:rotate(-1.2deg); }
+[data-theme=poster] .col { border:0; clip-path:polygon(0 1%, 97% 0, 100% 99%, 3% 100%); }
+[data-theme=poster] .col:nth-child(even) { clip-path:polygon(2% 0, 100% 1.5%, 98% 100%, 0 98.5%); transform:translateY(10px); }
+[data-theme=poster] .col header { border-bottom:6px solid #e4472a; }
+[data-theme=poster] .n { background:#e4472a; color:#111; font-weight:900; }
+[data-theme=poster] .card { box-shadow:none; clip-path:polygon(0 3%, 96% 0, 100% 95%, 4% 100%); padding:16px 18px; transform:rotate(-.8deg); }
+[data-theme=poster] .card:nth-child(even) { transform:rotate(1deg); clip-path:polygon(3% 0, 100% 4%, 97% 100%, 0 96%); }
+[data-theme=poster] .card.sel { background:#fff; outline:none; }
+[data-theme=poster] .card .t { font-size:19px; }
+[data-theme=poster] .card .p, [data-theme=poster] .card .m.wait { color:#c2371f; } [data-theme=poster] .card .m.ready { color:#111; font-weight:900; }
+[data-theme=poster] .bar { background:#11111122; height:8px; } [data-theme=poster] .bar i { background:#111; }
+[data-theme=poster] #toast { background:#111; border:0; border-left:14px solid #e4472a; }
+[data-theme=poster] #toast.bad { color:#f4e6c6; }
+
+@media (prefers-reduced-motion: reduce) { .card.bounce, h1::before { animation:none !important; } }
+
+/* 霓虹與監看螢幕的卡片是深色，--paper 不能再當文字色。 */
+[data-theme=neon] body, [data-theme=neon] #crew b, [data-theme=neon] .act button.ghost, [data-theme=neon] select, [data-theme=neon] input, [data-theme=neon] textarea,
+[data-theme=monitor] body, [data-theme=monitor] #crew b, [data-theme=monitor] .act button.ghost, [data-theme=monitor] select, [data-theme=monitor] input, [data-theme=monitor] textarea { color:var(--ink); }
+
+/* 片場監看（B＋C，預設）：監看螢幕的掃描線、REC、取景框與違規撕裂（Menkman 2010），加像素風的硬邊、硬影、血條與一格一格的動作（KOF '98、Dave the Diver）。 */
+[data-theme=set] { --deep:#06090c; --bar:#0d151a; --line:#24423a; --flame:#ef7d57; --gold:#9cffc7; --paper:#101c1f; --ink:#e6fff1; --dust:#7fa596; --bad:#ff3b5c; }
+[data-theme=set] body { color:var(--ink); font-family:'JetBrains Mono','Noto Sans TC',monospace; background-image:linear-gradient(#9cffc70d 2px, transparent 2px), linear-gradient(90deg, #9cffc70d 2px, transparent 2px); background-size:24px 24px; }
+[data-theme=set] body::after { content:''; position:fixed; inset:0; pointer-events:none; background:repeating-linear-gradient(180deg, transparent 0 3px, #00000040 3px 4px); }
+[data-theme=set] * { border-radius:0 !important; }
+[data-theme=set] h1 { font-family:'Silkscreen','Noto Sans TC',monospace; letter-spacing:.18em; color:#e6fff1; text-shadow:3px 3px 0 #ef7d57; }
+[data-theme=set] .col { background:#0d151acc; border:3px solid #24423a; box-shadow:6px 6px 0 #000; }
+[data-theme=set] .col.on { border-color:#9cffc7; }
+[data-theme=set] .col header { border-bottom:3px solid #24423a; }
+[data-theme=set] .col header i, [data-theme=set] .film, [data-theme=set] .card .t, [data-theme=set] #panel h2 { font-family:inherit; }
+[data-theme=set] .col header i, [data-theme=set] .film { color:#ffcd75; }
+[data-theme=set] .n { font-family:'Silkscreen',monospace; background:#ef7d57; color:#06090c; box-shadow:3px 3px 0 #000; }
+[data-theme=set] .card { border:3px solid #9cffc7; box-shadow:6px 6px 0 #000; color:var(--ink);
+  background:linear-gradient(#ffcd75,#ffcd75) 0 0/18px 4px no-repeat, linear-gradient(#ffcd75,#ffcd75) 0 0/4px 18px no-repeat,
+             linear-gradient(#ffcd75,#ffcd75) 100% 100%/18px 4px no-repeat, linear-gradient(#ffcd75,#ffcd75) 100% 100%/4px 18px no-repeat, #101c1f; }
+[data-theme=set] .card.sel { border-color:#ffcd75; box-shadow:6px 6px 0 #ef7d57; transform:translate(-2px,-2px); }
+[data-theme=set] .card .p, [data-theme=set] .card .m.wait { color:#ef7d57; }
+[data-theme=set] .card .s { color:#7fa596; }
+[data-theme=set] .card .m.ready, [data-theme=set] .term { color:#9cffc7; }
+[data-theme=set] .card.bounce { animation:glitch .5s steps(2) 1; border-color:#ff3b5c; box-shadow:6px 6px 0 #ff3b5c; }
+[data-theme=set] .bar { height:14px; background:#06090c; border:2px solid #24423a; }
+[data-theme=set] .bar i { background:repeating-linear-gradient(90deg,#38b764 0 10px,#06090c 10px 12px); }
+[data-theme=set] #crew span { border:2px solid #24423a; } [data-theme=set] #crew b { color:var(--ink); }
+[data-theme=set] .act button, [data-theme=set] #add { border:3px solid #06090c; box-shadow:4px 4px 0 #000; }
+[data-theme=set] .act button.ghost { border:3px solid #24423a; color:var(--ink); }
+[data-theme=set] .seg, [data-theme=set] #theme { border:2px solid #24423a; }
+[data-theme=set] select, [data-theme=set] input, [data-theme=set] textarea { color:var(--ink); }
+[data-theme=set] #toast { border:3px solid #9cffc7; box-shadow:6px 6px 0 #000; transition:none; color:var(--ink); }
+[data-theme=set] #toast.bad { border-color:#ff3b5c; color:#ffd0d8; }

@@ -1,0 +1,5 @@
+$ python3 -m unittest（全量）
+Ran 44 tests in 10.093s
+
+OK
+TEST-TIMING: OK L2 10.854s < 13.926s（最近 1 次成功中位數 9.284s）

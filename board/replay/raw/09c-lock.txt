@@ -1,0 +1,4 @@
+$ test-lock lock
+TEST-LOCK: LOCKED 4 個測試檔
+TEST-LOCK: WATCH 0 個設定檔
+seal=c16e88f1113766791031c4958aae8fdc08b14ee0f60d9a631c31d82c972108a7

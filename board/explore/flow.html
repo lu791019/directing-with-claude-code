@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>片場進度板・流程圖</title>
+<style>
+  :root { --deep:#0F0B08; --bar:#1b1510; --line:#3a2c20; --flame:#B45309; --gold:#F0B45E; --paper:#FAF6EF; --ink:#2A1F17; --dust:#a89a8a; --bad:#e2574c; --ok:#6fbf73; }
+  * { box-sizing:border-box; }
+  body { margin:0; height:100vh; display:flex; flex-direction:column; background:var(--deep); color:var(--paper); font:16px/1.5 "Noto Sans TC","PingFang TC",sans-serif; }
+  .top { display:flex; align-items:center; gap:12px; padding:12px 20px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  h1 { margin:0 8px 0 0; font:900 20px/1.15 "Noto Serif TC",serif; letter-spacing:.06em; }
+  select, button, .file { background:none; border:1px solid var(--line); border-radius:8px; color:var(--paper); padding:6px 12px; font:inherit; cursor:pointer; }
+  select option { color:#000; }
+  button.on { background:var(--gold); color:var(--deep); font-weight:700; border-color:var(--gold); }
+  .file input { display:none; }
+  .sp { flex:1; }
+  a { color:var(--gold); }
+  main { flex:1; display:grid; grid-template-columns:minmax(0,1fr) 360px; min-height:0; }
+  #stage { overflow:auto; padding:28px; }
+  svg { display:block; margin:0 auto; }
+  aside { border-left:1px solid var(--line); padding:18px; overflow:auto; background:var(--bar); }
+  aside h2 { margin:0 0 4px; font:700 18px "Noto Serif TC",serif; }
+  aside small { color:var(--dust); }
+  dl { margin:14px 0; } dt { color:var(--gold); font-size:13px; margin-top:10px; } dd { margin:2px 0 0; }
+  pre { white-space:pre-wrap; font:12px/1.5 "JetBrains Mono",monospace; color:var(--dust); background:var(--deep); padding:10px; border-radius:8px; max-height:300px; overflow:auto; }
+  .warn { color:var(--bad); font-size:14px; }
+  .note { border-left:3px solid var(--gold); padding:4px 10px; margin:8px 0; font-size:14px; }
+  .node rect { fill:var(--paper); stroke:var(--line); stroke-width:1.5; }
+  .node text { fill:var(--ink); font-size:15px; }
+  .node .who { fill:#7a6a58; font-size:12px; }
+  .node .num { fill:var(--flame); } .node .numt { fill:#fff; font-size:13px; font-weight:700; }
+  .node.pill rect { fill:var(--bar); stroke:var(--gold); } .node.pill text { fill:var(--gold); font-size:13px; }
+  .node.bar rect { fill:var(--gold); stroke:none; }
+  .node.done rect.body { fill:#dfe9d6; stroke:var(--ok); }
+  .node.todo rect.body { fill:#4a3f35; } .node.todo text { fill:#cdbfae; } .node.todo .who { fill:#9a8b79; }
+  .node.at rect.body, .node.now rect.body { fill:var(--gold); stroke:#fff; stroke-width:3; }
+  .node.now rect.body { filter:drop-shadow(0 0 12px var(--gold)); }
+  .node.sel rect.body { stroke:var(--flame); stroke-width:3; }
+  .node.flag .dot { fill:var(--bad); }
+  .node { cursor:pointer; }
+  .edge { fill:none; stroke:var(--dust); stroke-width:1.6; }
+  .edge.back { stroke:var(--bad); stroke-dasharray:6 5; }
+  .edge.walked { stroke:var(--gold); stroke-width:3; stroke-dasharray:none; }
+  .elabel { fill:var(--dust); font-size:12px; } .elabel.back { fill:var(--bad); }
+  #sub { display:none; padding:12px 20px; border-top:1px solid var(--line); background:var(--bar); min-height:92px; }
+  #sub.on { display:block; }
+  #sub b { color:var(--gold); margin-right:10px; } #sub .dir { color:var(--dust); font-size:14px; margin-top:4px; }
+  #sub .ctl { float:right; display:flex; gap:6px; align-items:center; color:var(--dust); font-size:13px; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <h1>流程圖</h1>
+    <select id="case" title="案子"></select>
+    <select id="size" title="大小"></select>
+    <button data-lang="eng">工程</button><button data-lang="film">電影</button>
+    <button id="play">▶ 回顧</button>
+    <button id="voice" title="用這台電腦內建的語音念字幕，文字不外傳">🔊 語音</button>
+    <span class="sp"></span>
+    <label class="file">開啟 .activity 檔<input id="open" type="file" accept=".activity,.txt"></label>
+    <button id="save">下載 .activity</button>
+    <a href="../index.html">回看板</a>
+  </div>
+  <main>
+    <div id="stage"></div>
+    <aside id="panel"></aside>
+  </main>
+  <div id="sub"></div>
+
+  <script src="../data.js"></script>
+  <script src="../replay-data.js"></script>
+  <script src="../replay-script.js"></script>
+  <script src="activity.js"></script>
+  <script>
+  const BIND = { 3: 'case/design.md', 7: 'case/implementation_plan.md', 11: 'case/ledger.md', 15: 'case/walkthrough.md' };
+  const el = (q) => document.querySelector(q);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const stepOf = (n) => STEPS.find((s) => s.n === Number(n));
+
+  let state = { cards: CARDS, live: false, caseId: '', size: 'mid', lang: 'eng', sel: '', file: null, voice: false };
+  let play = null; // { beats, at, paused, timer, walked }
+
+  const workflowText = () => ActivityKit.workflowActivity({
+    name: `${SIZES[state.size].name}（${SIZES[state.size].film}）`, steps: SIZES[state.size].steps,
+    info: Object.fromEntries(STEPS.map((s) => [s.n, { label: s[state.lang], actor: s.crew, binding: BIND[s.n] ?? '' }])),
+    retakeFrom: RETAKE_FROM, retakeTo: RETAKE_TO, reframe: { from: 5, to: 3 },
+  });
+  const source = () => state.file?.text ?? workflowText();
+  const currentCard = () => (state.file ? null : state.cards.find((c) => c.id === state.caseId) ?? null);
+
+  const view = () => {
+    const parsed = ActivityKit.parseActivity(source());
+    const layout = ActivityKit.layoutActivity(parsed);
+    return { parsed, layout };
+  };
+
+  const widthOf = (n) => ({ step: ActivityKit.BOX.w, branch: ActivityKit.BOX.w, decision: Math.max(110, 22 + [...(n.title || '')].length * 15), bar: 320 }[n.kind] ?? 84);
+
+  const nodeSvg = (n, card) => {
+    const w = widthOf(n);
+    const x = n.cx - w / 2;
+    const num = /^\d+$/.test(n.id) ? Number(n.id) : null;
+    const status = !card || num === null ? '' : num === card.at ? 'at' : card.done.includes(num) && num < card.at ? 'done' : 'todo';
+    const live = play && play.beats[play.at]?.key === n.key ? 'now' : '';
+    const cls = ['node', n.kind === 'step' || n.kind === 'branch' ? '' : n.kind === 'bar' ? 'bar' : 'pill', status, live, state.sel === n.key ? 'sel' : '', n.note ? 'flag' : ''].join(' ');
+    if (n.kind === 'bar') return `<g class="${cls}" data-key="${n.key}"><rect class="body" x="${x}" y="${n.y}" width="${w}" height="${n.h}" rx="4"/></g>`;
+    if (n.kind !== 'step' && n.kind !== 'branch') {
+      return `<g class="${cls}" data-key="${n.key}"><rect class="body" x="${x}" y="${n.y}" width="${w}" height="${n.h}" rx="13"/><text x="${n.cx}" y="${n.y + 18}" text-anchor="middle">${esc(n.title)}</text>${n.note ? `<circle class="dot" cx="${x + w - 4}" cy="${n.y + 4}" r="5"/>` : ''}</g>`;
+    }
+    const title = [...(n.title || '')].length > 12 ? `${[...n.title].slice(0, 12).join('')}…` : n.title;
+    return `<g class="${cls}" data-key="${n.key}">
+      <rect class="body" x="${x}" y="${n.y}" width="${w}" height="${n.h}" rx="10"/>
+      ${n.id ? `<rect class="num" x="${x + 10}" y="${n.y + 10}" width="34" height="22" rx="6"/><text class="numt" x="${x + 27}" y="${n.y + 26}" text-anchor="middle">${esc(n.id)}</text>` : ''}
+      <text x="${x + (n.id ? 54 : 14)}" y="${n.y + 27}">${esc(title)}</text>
+      <text class="who" x="${x + (n.id ? 54 : 14)}" y="${n.y + 47}">${esc(n.actor || '')}</text>
+      ${n.note ? `<circle class="dot" cx="${x + w - 6}" cy="${n.y + 6}" r="6"/>` : ''}
+    </g>`;
+  };
+
+  const edgeSvg = (e, at, lane) => {
+    const a = at(e.from);
+    const b = at(e.to);
+    const walked = play?.walked.includes(`${e.from}>${e.to}`) ? 'walked' : '';
+    if (e.back) {
+      const ax = a.cx - widthOf(a) / 2;
+      const bx = b.cx - widthOf(b) / 2;
+      const ay = a.y + a.h / 2;
+      const by = b.y + b.h / 2;
+      return `<path class="edge back ${walked}" marker-end="url(#arr-back)" d="M${ax},${ay} H${lane} V${by} H${bx - 4}"/><text class="elabel back" x="${lane + 6}" y="${ay - 6}">${esc(e.label)} ↩</text>`;
+    }
+    const y1 = a.y + a.h;
+    const y2 = b.y;
+    const mid = y1 + (y2 - y1) / 2;
+    const d = a.cx === b.cx ? `M${a.cx},${y1} V${y2 - 4}` : `M${a.cx},${y1} V${mid} H${b.cx} V${y2 - 4}`;
+    return `<path class="edge ${walked}" marker-end="url(#arr)" d="${d}"/>${e.label ? `<text class="elabel" x="${b.cx + 8}" y="${y2 - 10}">${esc(e.label)}</text>` : ''}`;
+  };
+
+  const panelHtml = ({ parsed, layout }) => {
+    const node = layout.nodes.find((n) => n.key === state.sel);
+    const step = node && !state.file && /^\d+$/.test(node.id) ? stepOf(node.id) : null;
+    const card = currentCard();
+    const notes = layout.nodes.filter((n) => n.note);
+    const warns = [...parsed.warnings, ...layout.warnings];
+    const head = step
+      ? `<h2>${step.n}　${esc(step.eng)}</h2><small>${esc(step.film)}｜${esc(step.who)}（${esc(step.crew)}）</small>
+         <dl><dt>怎麼做</dt><dd>${esc(step.how)}</dd><dt>產出</dt><dd>${esc(step.out)}</dd><dt>關卡</dt><dd>${esc(step.gate)}</dd></dl>`
+      : node
+        ? `<h2>${esc(node.title || node.id)}</h2><small>${esc(node.actor || '')}</small>
+           <dl>${node.binding ? `<dt>綁定檔案</dt><dd>${esc(node.binding)}</dd>` : ''}${node.note ? `<dt>便條紙 ${esc(node.note.category)}</dt><dd>${esc(node.note.text)}</dd>` : ''}</dl>`
+        : `<h2>${esc(parsed.name || '流程')}</h2><small>${state.file ? esc(state.file.name) : card ? `${esc(card.prod)}｜${esc(card.title)}｜目前第 ${card.at} 步` : '沒選案子：只看這個大小要走的路'}</small>`;
+    return `${head}
+      ${warns.map((w) => `<p class="warn">${w.line ? `第 ${w.line} 行：` : ''}${esc(w.message)}</p>`).join('')}
+      ${notes.length ? `<dt>便條紙 ${notes.length} 張</dt>${notes.map((n) => `<div class="note"><b>${esc(n.note.category)}</b>　${esc(n.note.text)}</div>`).join('')}` : ''}
+      <dl><dt>.activity 原始檔</dt></dl><pre>${esc(source())}</pre>`;
+  };
+
+  const render = () => {
+    const v = view();
+    const { nodes, edges, box } = v.layout;
+    const at = (key) => nodes.find((n) => n.key === key);
+    const backs = edges.filter((e) => e.back);
+    const pad = 40 + backs.length * 26;
+    const laneOf = (e) => box.minX - 26 * (backs.indexOf(e) + 1);
+    const card = currentCard();
+    el('#stage').innerHTML = `<svg width="${box.maxX - box.minX + pad + 60}" height="${box.height + 40}" viewBox="${box.minX - pad} -20 ${box.maxX - box.minX + pad + 60} ${box.height + 40}">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#a89a8a"/></marker>
+        <marker id="arr-back" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#e2574c"/></marker>
+      </defs>
+      ${edges.map((e) => edgeSvg(e, at, laneOf(e))).join('')}
+      ${nodes.map((n) => nodeSvg(n, card)).join('')}
+    </svg>`;
+    el('#panel').innerHTML = panelHtml(v);
+    document.querySelectorAll('[data-lang]').forEach((b) => b.classList.toggle('on', b.dataset.lang === state.lang));
+    el('#voice').classList.toggle('on', state.voice);
+    el('#size').disabled = Boolean(currentCard()) || Boolean(state.file);
+    el('#size').value = state.size;
+    return v;
+  };
+
+  const fillSelects = () => {
+    el('#size').innerHTML = Object.entries(SIZES).map(([k, s]) => `<option value="${k}">${esc(s.name)}</option>`).join('');
+    el('#case').innerHTML = `<option value="">（不選案子）</option>${state.cards.map((c) => `<option value="${esc(c.id)}">${esc(c.prod)}｜${esc(c.title)}</option>`).join('')}`;
+  };
+
+  // ── 播放 ──
+  const say = (text, done) => {
+    if (!state.voice || !window.speechSynthesis) return false;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'zh-TW';
+    u.voice = speechSynthesis.getVoices().find((v) => v.lang === 'zh-TW') ?? null;
+    u.onend = done;
+    u.onerror = done;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+    return true;
+  };
+  const stop = () => { if (play) clearTimeout(play.timer); window.speechSynthesis?.cancel(); play = null; el('#sub').className = ''; el('#play').textContent = '▶ 回顧'; render(); };
+  const director = (idx) => Object.entries(SCRIPT.from).filter(([k]) => Number(k) <= idx).map(([, v]) => v).pop() ?? SCRIPT.intro;
+
+  const show = () => {
+    clearTimeout(play.timer);
+    const beat = play.beats[play.at];
+    const prev = play.beats[play.at - 1];
+    if (prev) play.walked = [...play.walked, `${prev.key}>${beat.key}`, ...(prev.via ? [`${prev.key}>${prev.via}`, `${prev.via}>${beat.key}`] : [])];
+    render();
+    document.querySelector(`[data-key="${beat.key}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+    el('#sub').className = 'on';
+    el('#sub').innerHTML = `<div class="ctl"><button data-play="prev">⏮</button><button data-play="pause">${play.paused ? '▶' : '⏸'}</button><button data-play="next">⏭</button><button data-play="stop">✕</button>${play.at + 1}／${play.beats.length}</div>
+      <div><b>${esc(beat.who)}</b>${esc(beat.head)}${beat.take > 1 ? `　<small>第 ${beat.take} 次</small>` : ''}</div>
+      <div>${beat.lines.map(esc).join('<br>')}</div>${beat.dir ? `<div class="dir">導演：${esc(beat.dir)}</div>` : ''}`;
+    if (play.paused) return;
+    const next = () => { if (!play || play.paused) return; if (play.at >= play.beats.length - 1) return stop(); play.at += 1; show(); };
+    if (!say(`${beat.head}。${beat.lines.join('。')}`, () => { play.timer = setTimeout(next, 350); })) play.timer = setTimeout(next, beat.ms);
+  };
+
+  const start = () => {
+    const v = (() => { if (!state.file) { state = { ...state, caseId: '', size: 'mid', sel: '' }; el('#case').value = ''; } return render(); })();
+    const { nodes, edges } = v.layout;
+    const beats = state.file
+      ? ActivityKit.tourOf(v.layout).map((key) => { const n = nodes.find((x) => x.key === key); return { key, who: n.actor || '流程', head: n.title, lines: n.note ? [`便條紙：${n.note.text}`] : [], ms: 2200, take: 1 }; })
+      : REPLAY.beats.map((b, idx) => {
+        const node = nodes.find((n) => n.kind === 'step' && n.id === String(b.n));
+        const gate = edges.find((e) => e.from === node?.key && nodes.find((n) => n.key === e.to)?.kind === 'decision');
+        return node ? { ...b, key: node.key, via: gate?.to, dir: director(idx) } : null;
+      }).filter(Boolean);
+    if (!beats.length) return;
+    play = { beats, at: 0, paused: false, timer: null, walked: [] };
+    el('#play').textContent = '■ 停止';
+    show();
+  };
+
+  document.addEventListener('click', (ev) => {
+    const t = ev.target.closest('[data-key],[data-lang],[data-play],#play,#voice,#save');
+    if (!t) return;
+    if (t.dataset.key) { state = { ...state, sel: state.sel === t.dataset.key ? '' : t.dataset.key }; render(); }
+    else if (t.dataset.lang) { state = { ...state, lang: t.dataset.lang }; render(); }
+    else if (t.id === 'play') { play ? stop() : start(); }
+    else if (t.id === 'voice') { state = { ...state, voice: !state.voice }; if (!state.voice) window.speechSynthesis?.cancel(); render(); }
+    else if (t.id === 'save') {
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([source()], { type: 'text/plain' })), download: state.file?.name ?? `director-flow-${state.size}.activity` });
+      a.click(); URL.revokeObjectURL(a.href);
+    } else if (play && t.dataset.play) {
+      const act = t.dataset.play;
+      if (act === 'stop') return stop();
+      if (act === 'pause') { play.paused = !play.paused; if (play.paused) window.speechSynthesis?.cancel(); }
+      if (act === 'prev') { play.at = Math.max(0, play.at - 1); play.walked = play.walked.slice(0, -1); }
+      if (act === 'next') play.at = Math.min(play.beats.length - 1, play.at + 1);
+      show();
+    }
+  });
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && play) stop(); });
+  el('#case').addEventListener('change', (ev) => {
+    const card = state.cards.find((c) => c.id === ev.target.value);
+    state = { ...state, file: null, caseId: ev.target.value, size: card?.size ?? state.size, sel: '' };
+    if (play) stop(); else render();
+  });
+  el('#size').addEventListener('change', (ev) => { state = { ...state, size: ev.target.value, sel: '' }; render(); });
+  el('#open').addEventListener('change', async (ev) => {
+    const file = ev.target.files[0];
+    if (!file) return;
+    state = { ...state, file: { name: file.name, text: await file.text() }, caseId: '', sel: '' };
+    el('#case').value = '';
+    if (play) stop(); else render();
+  });
+
+  (async () => {
+    try {
+      const res = await fetch('/api/state');
+      if (res.ok) state = { ...state, cards: (await res.json()).cards, live: true };
+    } catch (err) { /* 直接開檔或沒起服務：用 data.js 的展示卡片 */ }
+    const want = new URLSearchParams(location.search).get('case');
+    fillSelects();
+    const card = state.cards.find((c) => c.id === want);
+    if (card) { state = { ...state, caseId: card.id, size: card.size }; el('#case').value = card.id; }
+    render();
+    if (new URLSearchParams(location.search).has('play')) start();
+  })();
+  </script>
+</body>
+</html>

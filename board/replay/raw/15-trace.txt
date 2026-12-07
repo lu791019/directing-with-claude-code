@@ -1,0 +1,2 @@
+$ ac-trace --walkthrough
+AC-TRACE: OK 12 條 AC

@@ -1,0 +1,19 @@
+$ test-lock unlock <封條>
+TEST-LOCK: OK 4 個測試檔沒有變動，已解鎖
+$ python3 -m unittest
+Ran 41 tests in 9.135s
+
+OK
+# 弄壞：填回輸入框時不跳脫
+FAIL: test_invalid_page_escapes_content_in_textarea (tests.test_report_http.ReportHttpTest.test_invalid_page_escapes_content_in_textarea)
+FAILED (failures=1)
+# 弄壞：拿掉回首頁連結
+FAIL: test_duplicate_page_links_home_and_report_again (tests.test_report_http.ReportHttpTest.test_duplicate_page_links_home_and_report_again)
+FAIL: test_invalid_page_links_home (tests.test_report_http.ReportHttpTest.test_invalid_page_links_home)
+FAIL: test_success_page_links_home_and_report_again (tests.test_report_http.ReportHttpTest.test_success_page_links_home_and_report_again)
+FAILED (failures=3)
+# 弄壞：拿掉「請記下編號」
+FAIL: test_success_page_asks_to_note_the_id (tests.test_report_http.ReportHttpTest.test_success_page_asks_to_note_the_id)
+FAILED (failures=1)
+# 還原
+OK

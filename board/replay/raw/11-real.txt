@@ -1,0 +1,6 @@
+$ curl -d content=… http://127.0.0.1:8900/report
+<!doctype html><meta charset="utf-8"><title>回報問題｜散場小站</title><h1>已收到</h1><p>編號：R-0001</p><blockquote>第二場的開演時間寫錯了，應該是兩點半才對</blockquote>
+HTTP 200
+再送一次同內容 → HTTP 409
+只送三個字 → HTTP 400
+[{"id": "R-0001", "content": "第二場的開演時間寫錯了，應該是兩點半才對", "at": 1796294848.60677}]

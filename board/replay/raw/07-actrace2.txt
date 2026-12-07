@@ -1,0 +1,8 @@
+$ ac-trace --plan implementation_plan.md --task task.md
+AC-TRACE: NOT-IN-TASKS AC1 task.md 沒有核取項目寫到這條 AC
+AC-TRACE: NOT-IN-TASKS AC2 task.md 沒有核取項目寫到這條 AC
+AC-TRACE: NOT-IN-TASKS AC3 task.md 沒有核取項目寫到這條 AC
+AC-TRACE: NOT-IN-TASKS AC4 task.md 沒有核取項目寫到這條 AC
+AC-TRACE: NOT-IN-TASKS AC5 task.md 沒有核取項目寫到這條 AC
+AC-TRACE: NOT-IN-TASKS AC6 task.md 沒有核取項目寫到這條 AC
+exit 3

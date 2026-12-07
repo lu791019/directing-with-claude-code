@@ -1,0 +1,5 @@
+$ python3 -m unittest
+FAIL: test_full_store_is_429_and_not_saved (tests.test_report.SubmitCapacityTest.test_full_store_is_429_and_not_saved)
+FAIL: test_full_store_returns_429 (tests.test_report_http.ReportHttpTest.test_full_store_returns_429)
+Ran 34 tests in 5.589s
+FAILED (failures=2)
